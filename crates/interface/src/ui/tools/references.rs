@@ -7,7 +7,7 @@ use super::{Answer, Desk, Panel};
 use crate::{
     bibtex::Entry,
     config::Config,
-    i18n::{message, tr, tr_message},
+    i18n::{message, tr},
     integrations::{
         background, mendeley,
         references::{Library, search},
@@ -97,7 +97,7 @@ impl References {
                 }
                 Some(Err(reason)) => {
                     let color = ui.visuals().error_fg_color;
-                    ui.colored_label(color, tr_message(reason));
+                    ui.colored_label(color, crate::privacy::message(reason));
                     return;
                 }
             };
@@ -259,7 +259,10 @@ impl Panel for References {
                         ui.spinner();
                     }
                     Err(reason) => {
-                        ui.colored_label(ui.visuals().error_fg_color, tr_message(reason));
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            crate::privacy::message(reason),
+                        );
                     }
                     Ok(entries) => {
                         for (i, entry) in entries.iter().enumerate() {

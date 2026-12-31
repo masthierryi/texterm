@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::settings_modal::Tab;
 use crate::{
     modules::Modules,
     panels::{Panel, Places, Side},
@@ -933,6 +934,61 @@ fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) 
         .iter()
         .for_each(|shape| read(&shape.shape, &mut texts));
     texts
+}
+
+/// The name of who uses the computer, a key and an address appear nowhere: neither in the
+/// settings, nor in the tree, the tabs, the status and the notices. The switch shows the name.
+#[test]
+fn the_screen_hides_the_name_of_the_person() {
+    let home = std::env::home_dir().unwrap();
+    let name = home.file_name().unwrap().to_string_lossy().into_owned();
+    let file = home.join("tese ção 🌊").join("main.tex");
+    for style in crate::ui::styles::names() {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.clone(),
+            typst_program: file.display().to_string(),
+            drawing_program: file.display().to_string(),
+            show_status_bar: true,
+            ..Default::default()
+        });
+        app.home = None;
+        app.project.project_root = Some(home.join("another"));
+        app.buffers[0].path = Some(file.clone());
+        let trouble = format!("Refused by {}: token=abc 100.64.0.2:8420", file.display());
+        let mut screen = |is_hidden: bool| {
+            app.config.hide_user = is_hidden;
+            let mut texts = String::new();
+            app.build_status = Some(trouble.clone());
+            app.notices = Some(trouble.clone());
+            for tab in [
+                None,
+                Some(Tab::Markup),
+                Some(Tab::Latex),
+                Some(Tab::General),
+            ] {
+                if let Some(tab) = tab {
+                    app.notices = None;
+                    app.settings_tab = tab;
+                    app.settings = Some(app.config.clone());
+                }
+                for _ in 0..3 {
+                    texts += &draw(&ctx, &mut app, vec2(1200., 800.), vec![]);
+                }
+            }
+            app.settings = None;
+            texts
+        };
+        let hidden = screen(true);
+        for secret in [name.as_str(), "abc", "100.64.0.2"] {
+            let line = hidden.lines().find(|line| line.contains(secret));
+            assert_eq!(line, None, "{style}");
+        }
+        assert!(
+            hidden.contains('~') && hidden.contains("Hide my user name"),
+            "{style}"
+        );
+        assert!(screen(false).contains(&name), "{style}");
+    }
 }
 
 #[test]

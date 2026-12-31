@@ -313,7 +313,7 @@ pub fn gallery(ui: &mut Ui, c: &mut Config) {
     }
     ui.weak(crate::i18n::tr_message(&format!(
         "Zed themes are supported: place the .json files in {}.",
-        theme::folder().display()
+        crate::privacy::shown(theme::folder())
     )));
 }
 

@@ -1009,6 +1009,14 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             items[i].1.into()
         });
     });
+    card(ui, &p, "Privacy", |ui| {
+        toggle(ui, "Hide my user name", &mut c.hide_user);
+        if visible(ui, "Hide my user name") {
+            ui.weak(tr(
+                "Your folder appears as ~ in the interface, in the messages and in the log.",
+            ));
+        }
+    });
     network(ui, c);
     if advanced(ui, &p, Tab::General) {
         card(ui, &p, &s.project_state, |ui| {
@@ -1116,7 +1124,10 @@ fn spelling(ui: &mut Ui, c: &mut Config, result: &mut Option<SettingsAction>) {
                         download(ui.ctx(), language);
                     }
                     if let Some(Download::Failed(reason)) = other {
-                        ui.colored_label(ui.visuals().error_fg_color, tr(&reason));
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            crate::privacy::message(&reason),
+                        );
                     }
                 }
             });
@@ -1863,7 +1874,7 @@ pub(super) fn program_status(
     site: &str,
     find: impl FnOnce() -> Option<String>,
 ) {
-    let id = Id::new(("program_status", key));
+    let id = Id::new(("program_status", key, crate::privacy::hides_user()));
     let now = ui.input(|i| i.time);
     let known = ui.data(|d| d.get_temp::<(f64, Option<String>)>(id));
     let status = known.filter(|(at, _)| now - *at < 10.).unwrap_or_else(|| {
@@ -1890,22 +1901,19 @@ pub(super) fn program_status(
 /// A field for a path or an option, with what it stands for when empty.
 fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
     row(ui, label, |ui| {
-        ui.add(
-            super::widgets::field(ui, value)
-                .id_salt(label)
-                .hint_text(tr(empty))
-                .desired_width(ui.available_width()),
-        );
+        let width = ui.available_width();
+        super::widgets::path_field(ui, label, value, |field| {
+            field.hint_text(tr(empty)).desired_width(width)
+        });
     });
 }
 
 pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
     let find = || {
-        Some(
-            crate::programs::find("typst", &c.typst_program)?
-                .display()
-                .to_string(),
-        )
+        Some(crate::privacy::shown(crate::programs::find(
+            "typst",
+            &c.typst_program,
+        )?))
     };
     let key = ("typst", &c.typst_program);
     program_status(ui, c, key, "https://typst.app/open-source", find);
@@ -1914,11 +1922,10 @@ pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
 pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
     use crate::compiler::runner::markup;
     let pandoc = || {
-        Some(
-            crate::programs::find("pandoc", &c.pandoc_program)?
-                .display()
-                .to_string(),
-        )
+        Some(crate::privacy::shown(crate::programs::find(
+            "pandoc",
+            &c.pandoc_program,
+        )?))
     };
     let key = ("pandoc", &c.pandoc_program);
     program_status(ui, c, key, "https://pandoc.org", pandoc);
@@ -1930,7 +1937,7 @@ pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
     );
     program_status(ui, c, key, "", || {
         let (engine, path) = markup::pdf_engine(c)?;
-        Some(format!("{engine} → PDF  ({})", path.display()))
+        Some(format!("{engine} → PDF  ({})", crate::privacy::shown(path)))
     });
 }
 
@@ -2500,9 +2507,8 @@ pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     );
     if c.tex_distribution == "Custom" {
         row(ui, &s.tex_bin, |ui| {
-            ui.add(
-                super::widgets::field(ui, &mut c.tex_custom_bin_dir).id_salt("tex_custom_bin_dir"),
-            );
+            let path = &mut c.tex_custom_bin_dir;
+            super::widgets::path_field(ui, "tex_custom_bin_dir", path, |field| field);
         });
     }
 }

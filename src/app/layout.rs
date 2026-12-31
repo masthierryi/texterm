@@ -527,7 +527,7 @@ impl Texterm {
 
     fn problems_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
         let main = self.build_path();
-        let mut hide_user = self.config.log_hide_user;
+        let mut hide_user = self.config.hide_user;
         let (close, jump) = panes.dock(ui, split, Margin::ZERO, |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(split.bounds));
             ui::problems_panel::panel(
@@ -540,9 +540,9 @@ impl Texterm {
                 main.as_deref().and_then(Path::parent),
             )
         });
-        if hide_user != self.config.log_hide_user {
+        if hide_user != self.config.hide_user {
             let mut config = self.config.clone();
-            config.log_hide_user = hide_user;
+            config.hide_user = hide_user;
             self.persist(config, ctx);
         }
         if close {

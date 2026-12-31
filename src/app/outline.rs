@@ -210,7 +210,7 @@ impl Texterm {
             }
             if !extraction.error.is_empty() {
                 let color = crate::theme::palette(&self.config).error;
-                ui.colored_label(color, &extraction.error);
+                ui.colored_label(color, crate::privacy::message(&extraction.error));
             }
             Footer {
                 cancel: &self.strings.cancel,

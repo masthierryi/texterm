@@ -22,7 +22,7 @@ use crate::{
     config::Config,
     editor::keymap::{Action, COMMANDS},
     format::Format,
-    i18n::{Strings, message, tr, tr_message},
+    i18n::{Strings, message, tr},
     integrations::{
         background,
         gallery::{self, Offer},
@@ -543,13 +543,13 @@ impl Home {
                     self.chosen = found.unwrap_or(self.chosen);
                     self.error.clear();
                 }
-                Err(reason) => self.error = tr_message(&reason),
+                Err(reason) => self.error = crate::privacy::message(&reason),
             }
         }
         let offers = match &self.more.offers {
             None => return,
             Some(Err(reason)) => {
-                ui.colored_label(theme::palette(c).error, tr_message(reason));
+                ui.colored_label(theme::palette(c).error, crate::privacy::message(reason));
                 return;
             }
             Some(Ok(offers)) => offers,
@@ -634,7 +634,7 @@ impl Home {
     fn target(&self, template: &Template) -> String {
         let main = Path::new("main").with_extension(template.format.extension());
         let main = self.place.join(self.name.trim()).join(main);
-        main.display().to_string()
+        crate::privacy::shown(main)
     }
 
     /// Whether Enter was pressed in it.
@@ -649,12 +649,14 @@ impl Home {
 
     fn place_field(&mut self, ui: &mut Ui, c: &Config) {
         let mut place = self.place.display().to_string();
-        let edit = egui::TextEdit::singleline(&mut place)
-            .id_salt("project_place")
-            .hint_text(tr("Location"))
-            .margin(FIELD)
-            .desired_width(ui.available_width() - unit(c, 32.) - 8.);
-        if ui.add(edit).changed() {
+        let width = ui.available_width() - unit(c, 32.) - 8.;
+        let edit = widgets::path_field(ui, "project_place", &mut place, |field| {
+            field
+                .hint_text(tr("Location"))
+                .margin(FIELD)
+                .desired_width(width)
+        });
+        if edit.changed() {
             self.place = place.into();
         }
         if super::shell::icon_button(ui, c, "folder", tr("Select folder"), false).clicked()
@@ -779,7 +781,7 @@ fn project_row(ui: &mut Ui, c: &Config, own: &Recent, covers: &mut Covers) -> Op
         ink,
         room,
     );
-    let folder = own.path.display().to_string();
+    let folder = crate::privacy::shown(&own.path);
     let folder = if is_there {
         folder
     } else {
@@ -931,7 +933,7 @@ fn recent_link(ui: &mut Ui, path: &Path) -> bool {
         .unwrap_or(path.as_os_str())
         .to_string_lossy();
     ui.add(egui::Button::selectable(false, name.as_ref()).truncate())
-        .on_hover_text(path.display().to_string())
+        .on_hover_text(crate::privacy::shown(path))
         .clicked()
 }
 
@@ -1092,7 +1094,7 @@ fn program(ui: &mut Ui, c: &Config, name: &str, found: Option<PathBuf>, url: &st
         }
         ui.label(name);
         if let Some(path) = found {
-            let path = RichText::new(path.display().to_string()).small();
+            let path = RichText::new(crate::privacy::shown(path)).small();
             ui.add(egui::Label::new(path.color(p.muted)).truncate());
         } else {
             ui.label(RichText::new(tr("Not installed")).color(p.soft));

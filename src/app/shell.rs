@@ -543,7 +543,7 @@ impl Texterm {
             }
             if let Some(root) = root {
                 ui::widgets::divider(ui);
-                let text = RichText::new(root.display().to_string()).weak().small();
+                let text = RichText::new(crate::privacy::shown(root)).weak().small();
                 ui.add(egui::Label::new(text).truncate());
             }
         });
@@ -582,7 +582,7 @@ impl Texterm {
             "✗" => (p.error, "Compilation failed"),
             "●" => (p.accent, "Compilation in progress"),
             "■" => return Some((p.warning, tr("Compilation canceled").into())),
-            _ => return Some((p.warning, status.clone())),
+            _ => return Some((p.warning, crate::privacy::message(status))),
         };
         // How many steps ran stays in the log of the compilation.
         let time = match mark {

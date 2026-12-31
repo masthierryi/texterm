@@ -72,7 +72,7 @@ fn tab_labels(tabs: &[Tab], root: Option<&Path>, untitled: &str) -> Vec<(String,
                     return segments.collect::<Vec<_>>().join("/");
                 }
             }
-            full
+            crate::privacy::shown(full)
         })
         .collect();
     let mut counts = std::collections::HashMap::new();

@@ -495,7 +495,7 @@ impl Tree {
             });
             ui.add_space(4.);
         }
-        title.on_hover_text(root.display().to_string())
+        title.on_hover_text(crate::privacy::shown(root))
     }
 
     fn tool_row(
@@ -918,7 +918,7 @@ impl Tree {
             let modal = modal_shell(ctx, c, "delete", &s.delete, |ui| {
                 modal_callout(ui, c, true, |ui| {
                     if picked.len() == 1 {
-                        let path = path.display().to_string();
+                        let path = crate::privacy::shown(path);
                         ui.label(s.delete_confirm.replace("{path}", &path));
                     } else {
                         let count = tr("{} items").replace("{}", &picked.len().to_string());
@@ -957,7 +957,7 @@ impl Tree {
             };
             let modal = modal_shell(ctx, c, "tree-name", title, |ui| {
                 modal_callout(ui, c, false, |ui| {
-                    ui.monospace(base.display().to_string());
+                    ui.monospace(crate::privacy::shown(&*base));
                 });
                 let field = ui.add(
                     super::widgets::field(ui, name)

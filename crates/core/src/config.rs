@@ -188,7 +188,7 @@ indent_width = 4
 # LaTeX. Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
 tex_distribution = "Auto" # Auto, MiKTeX, TeX Live, or Custom
 tex_custom_bin_dir = ""
-log_hide_user = true # changed in the log itself
+hide_user = true # the folder of the person appears as ~, in the interface and in the log
 active_recipe = "auto" # auto reads the document; or the name of a recipe, or last_used
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
@@ -487,7 +487,7 @@ pub struct Config {
     pub always_on_top_indicator: PinIndicator,
     pub panels: Places,
     pub hide_keys: [Hide; 4],
-    pub log_hide_user: bool,
+    pub hide_user: bool,
     pub active_recipe: String,
     pub last_used_recipe: String,
     #[serde(skip)]

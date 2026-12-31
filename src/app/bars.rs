@@ -315,7 +315,7 @@ impl Texterm {
                 ui.add(egui::Label::new(file).truncate().selectable(false));
                 if let Some(status) = &self.build_status {
                     ui.add_space(2. * cell);
-                    ui::status_bar::build_label(ui, status);
+                    ui::status_bar::build_label(ui, &crate::privacy::message(status));
                 }
             });
         });

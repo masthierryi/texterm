@@ -242,7 +242,7 @@ fn inspector(
         });
     }
     if let Some(msg) = &view.notice {
-        ui.weak(tr_message(msg));
+        ui.weak(crate::privacy::message(msg));
     }
     let snapshot = git.snapshot && view.snapshot.is_some();
     let content = if snapshot {
@@ -286,7 +286,7 @@ fn conflicts(
         let text = format!(
             "{count} unresolved Git conflicts. Files may contain conflict markers. Resolve them before compiling."
         );
-        ui.colored_label(p.error, tr_message(&text));
+        ui.colored_label(p.error, crate::privacy::message(&text));
     }
     if !repo.merging {
         ui.label(tr(
@@ -383,7 +383,7 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
     }
     let reason = git.review_reason(access);
     if let Some(reason) = reason {
-        ui.weak(tr_message(reason));
+        ui.weak(crate::privacy::message(reason));
     }
     let enabled = reason.is_none() && (review.warnings.is_empty() || git.approved);
     let decision = Footer {
@@ -616,15 +616,15 @@ pub fn show(
                                 ui.add_enabled_ui(!busy, |ui| changed_files(ui, git, c, &mut job));
                             }
                             if let Some(error) = &repo.preflight {
-                                ui.colored_label(p.error, tr_message(error));
+                                ui.colored_label(p.error, crate::privacy::message(error));
                             }
                         } else if let Some(error) = &git.error {
-                            ui.colored_label(p.error, tr_message(error));
+                            ui.colored_label(p.error, crate::privacy::message(error));
                         } else if !busy {
                             ui.weak(&s.git_none);
                         }
                         if let Some(reason) = git.blocked(&access) {
-                            ui.colored_label(p.error, tr_message(reason));
+                            ui.colored_label(p.error, crate::privacy::message(reason));
                         } else if access.dirty {
                             ui.weak(tr(
                                 "Save edited buffers before syncing or resolving a merge.",
@@ -646,7 +646,7 @@ pub fn show(
                                         ui.label(tr(label));
                                     }
                                     Some(Err(error)) => {
-                                        ui.colored_label(p.error, tr_message(error));
+                                        ui.colored_label(p.error, crate::privacy::message(error));
                                     }
                                     None => (),
                                 }

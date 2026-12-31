@@ -67,8 +67,7 @@ impl Texterm {
                 let path = path.canonicalize().unwrap_or_else(|_| path.clone());
                 root.as_ref()
                     .and_then(|root| path.strip_prefix(root).ok())
-                    .unwrap_or(&path)
-                    .to_string_lossy()
+                    .map_or_else(|| crate::privacy::shown(&path), crate::privacy::shown)
                     .replace('\\', "/")
             })
             .collect()

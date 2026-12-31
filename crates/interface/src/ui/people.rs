@@ -7,7 +7,7 @@
 use super::{dialogs, key_field, shell, widgets};
 use crate::{
     config::Config,
-    i18n::{tr, tr_message},
+    i18n::tr,
     integrations::forge::{Kind, People, Role},
     theme,
     vault::{self, State},
@@ -67,12 +67,12 @@ pub fn show(ui: &mut Ui, people: &mut People, c: &Config) {
 fn list(ui: &mut Ui, people: &mut People, c: &Config) {
     let p = theme::palette(c);
     if let Some(reason) = &people.refused {
-        ui.colored_label(p.error, tr_message(reason));
+        ui.colored_label(p.error, crate::privacy::message(reason));
     }
     let list = match &people.list {
         Some(Ok(list)) => list.clone(),
         Some(Err(reason)) => {
-            ui.colored_label(p.error, tr_message(reason));
+            ui.colored_label(p.error, crate::privacy::message(reason));
             if widgets::tool_text(ui, c, "Try again").clicked() {
                 people.list = None;
             }

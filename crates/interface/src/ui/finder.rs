@@ -137,7 +137,7 @@ impl Finder {
             let short = root
                 .as_deref()
                 .and_then(|root| path.strip_prefix(root).ok());
-            short.unwrap_or(path).to_string_lossy().replace('\\', "/")
+            crate::privacy::shown(short.unwrap_or(path)).replace('\\', "/")
         };
         let files = project
             .entries

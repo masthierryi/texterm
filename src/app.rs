@@ -695,6 +695,7 @@ impl Texterm {
         crate::modules::publish(self.config.modules);
         let c = &self.config;
         crate::network::publish(c.offline, c.offline_blocks_session);
+        crate::privacy::publish(c.hide_user);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {
             return;

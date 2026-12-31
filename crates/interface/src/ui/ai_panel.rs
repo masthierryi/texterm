@@ -982,7 +982,7 @@ fn conversation(
             }
             if let Some(err) = &tab.draft.error {
                 dialogs::modal_callout(ui, c, true, |ui| {
-                    ui.colored_label(theme::palette(c).error, err);
+                    ui.colored_label(theme::palette(c).error, crate::privacy::message(err));
                 });
             }
             action

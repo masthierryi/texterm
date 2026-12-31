@@ -124,7 +124,7 @@ impl Review {
     fn show(&mut self, ui: &mut egui::Ui, c: &Config) -> bool {
         use crate::ui::dialogs::*;
         if let Some(path) = &self.original {
-            ui.label(path.display().to_string());
+            ui.label(crate::privacy::shown(path));
         }
         if let Some(rx) = &self.worker {
             ui.label(tr("Finishing session…"));
@@ -158,7 +158,7 @@ impl Review {
         if self.discard {
             modal_callout(ui, c, true, |ui| {
                 ui.label(tr("Permanently discard all remaining session edits?"));
-                ui.label(self.dir.display().to_string());
+                ui.label(crate::privacy::shown(&self.dir));
             });
             let choice = Footer {
                 danger: "Discard session copy",
@@ -177,7 +177,7 @@ impl Review {
         } else {
             modal_callout(ui, c, true, |ui| {
                 ui.label(tr("Unmerged session found"));
-                ui.label(self.dir.display().to_string());
+                ui.label(crate::privacy::shown(&self.dir));
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().warn_fg_color, error);
                 }
@@ -377,7 +377,7 @@ impl Collaboration {
                 .and_then(|r| isolation::workspace(r).ok());
             let path = target
                 .as_ref()
-                .map(|p| p.display().to_string())
+                .map(crate::privacy::shown)
                 .unwrap_or_else(|| "local app data/texterm/sessions/<project_hash>".into());
             ui.label(tr("Target: isolated copy"));
             crate::ui::dialogs::modal_callout(ui, c, false, |ui| {
@@ -470,13 +470,13 @@ impl Collaboration {
                 |ui| {
                     modal_callout(ui, c, true, |ui| {
                         if let Some(root) = &self.setup_root {
-                            ui.add(egui::Label::new(root.display().to_string()).wrap());
+                            ui.add(egui::Label::new(crate::privacy::shown(root)).wrap());
                         }
                         egui::ScrollArea::vertical()
                             .max_height(225.)
                             .show(ui, |ui| {
                                 for line in report.summary().lines() {
-                                    let line = crate::i18n::tr_message(line);
+                                    let line = crate::privacy::message(line);
                                     ui.add(egui::Label::new(line).wrap());
                                 }
                             });
