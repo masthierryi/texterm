@@ -1,22 +1,12 @@
 //! The graphical styles: panes, a bar on top, icons on the sides and a status line.
 //!
-//! The idea: they share the layout and the measures, and differ in a `Skin`, which says
-//! how each piece is made. The functions of the trait already draw Modern; another style
-//! is a file that replaces the ones where it has something to say: `orchard`, `studio`,
-//! `blocks`, `doll` and `code`. `Look` is what is data and not drawing: font, measures,
-//! themes and icons. Blocks and Code also arrange the window in another way, which is in
-//! `app/shell`.
-//!
-//! Modern follows the design guide of fea. The document has the colour and the frame is
-//! neutral grey; blue is selection and action; what is pressed is a pill, what is filled
-//! in has a corner of 6; one full button per pane. Measures come from a grid of 4 with
-//! text at 13: rows and fields 28, bar 52, tabs 40, icon 18, and grow with the text.
-//!
-//! The drawings of Modern, Orchard, Studio, Doll and Code are made here, with no picture.
-//! Blocks uses a sheet of textures, `data/blocks.png`.
+//! The idea: they share the layout and differ in a package (`package.rs`), which is only
+//! data and says how each piece is made. `Look` is what is not drawing: font, measures,
+//! places, themes and icons. Measures are for text at 13 and grow with it.
 use super::{
-    ButtonKind, IconStyle, MODERN, MODERN_SCHEMA, Marker, PaneFrame, RowLook, StyleParamSpec,
-    UiStyle, table, unbracket,
+    ButtonKind, GRAPHIC_SCHEMA, IconStyle, Marker, PaneFrame, RowLook, StyleParamSpec, UiStyle,
+    package::{CODE, Package},
+    table, unbracket,
 };
 use crate::{
     config::Config,
@@ -24,11 +14,12 @@ use crate::{
     ui::{fonts, icons::Set},
 };
 use egui::{
-    Color32, Painter, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, layers::ShapeIdx,
-    pos2, vec2,
+    Color32, Painter, Rect, Response, Sense, Stroke, StrokeKind, Ui, Vec2, layers::ShapeIdx, pos2,
+    vec2,
 };
 use toml::Value;
 
+#[derive(Clone, Copy)]
 pub struct Look {
     pub id: &'static str,
     pub name: &'static str,
@@ -59,17 +50,192 @@ pub struct Look {
     pub control: f32,
     /// The side of the PDF where its controls start.
     pub pdf_bar: &'static str,
-    /// `symbols`, `mac` or `own`, when `Skin::window_button` draws them.
+    /// `symbols`, `mac` or `own`, when the package draws them.
     pub controls: &'static str,
     pub controls_side: &'static str,
+    pub place: Places,
+    pub settings: Settings,
+    pub detail: Detail,
+    /// It has something to draw behind the panes, which the person may turn off.
+    pub is_decorated: bool,
 }
 
-/// Modern, which the other tables copy to say only what changes.
-pub const MODERN_LOOK: Look = Look {
-    id: MODERN,
-    name: "Modern",
-    about: "Neutral gray and thin rules; color is reserved for meaning",
-    themes: ["Graphite Dark", "Graphite Light"],
+/// Where the parts of the program are around the panes.
+#[derive(Clone, Copy)]
+pub struct Places {
+    /// The tools in a row at the bottom, with the state of the document around them, instead
+    /// of at the left.
+    pub are_tools_below: bool,
+    /// The width of what is seen at the left and at the right of the panes, when the tools
+    /// are below, as a share of the free one.
+    pub outside: [f32; 2],
+    /// The problems over the panes, as a log, instead of in a panel.
+    pub do_problems_float: bool,
+    /// A line under each problem of the text.
+    pub are_problems_underlined: bool,
+    /// The path and the actions of the open file with the tabs, instead of in the bars.
+    pub is_file_with_tabs: bool,
+    /// The box that finds anything also has a button with the tools.
+    pub is_search_a_tool: bool,
+    pub menu: Menu,
+    /// The menu takes a line of its own when it does not fit in the bar.
+    pub can_menu_go_below: bool,
+    /// Commands with another icon in the menus, by the name they have in `keybinds.toml`.
+    pub menu_icons: &'static [(&'static str, &'static str)],
+    /// The bar on top, in the order of the screen.
+    pub start: Slots,
+    pub center: Slots,
+    pub end: Slots,
+}
+
+/// The menus of the bar on top.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Menu {
+    /// As the person chose for all the styles.
+    Chosen,
+    /// In sight from the start, with a choice of its own.
+    Shown,
+    /// Always there.
+    Fixed,
+}
+
+/// Each slot shows the first of its items that fits.
+pub type Slots = &'static [&'static [Item]];
+
+/// What the bar on top may have. Which commands are awake is not a matter of the style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Piece {
+    /// The symbol and the menus.
+    Menu,
+    Project,
+    Search,
+    SearchBox,
+    /// The name of the project as a search box, with the arrows of the open files.
+    ProjectSearch,
+    CompileOnSave,
+    Recipe,
+    /// Only the arrow of the recipe, which Stop covers.
+    RecipeArrow,
+    Compile,
+    CompileIcon,
+    Draft,
+    /// Source and Fast, side by side.
+    Modes,
+    FastIcon,
+    Chat,
+    /// These three only while the tools are hidden.
+    Ai,
+    Pdf,
+    Settings,
+    Tree,
+    Problems,
+    /// The actions of the file, while there are no tabs.
+    FileActions,
+    /// A small space.
+    Gap,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Item {
+    pub piece: Piece,
+    /// The width of the window from which it fits, with text at 13.
+    pub from: f32,
+    /// The widest it may be, and 0 for any.
+    pub width: f32,
+    /// With the menu in sight, `from` counts what the menu leaves.
+    pub yields: bool,
+    /// Instead of the usual icon.
+    pub icon: &'static str,
+}
+
+pub const fn item(piece: Piece, from: f32) -> Item {
+    Item {
+        piece,
+        from,
+        width: 0.,
+        yields: false,
+        icon: "",
+    }
+}
+impl Item {
+    pub const fn wide(self, width: f32) -> Self {
+        Self { width, ..self }
+    }
+    pub const fn yields(self) -> Self {
+        Self {
+            yields: true,
+            ..self
+        }
+    }
+    pub const fn icon(self, icon: &'static str) -> Self {
+        Self { icon, ..self }
+    }
+}
+
+/// The window of the settings.
+#[derive(Clone, Copy)]
+pub struct Settings {
+    /// Around a page, and around the column of the pages.
+    pub margin: f32,
+    pub pad: f32,
+    /// The size it wants; a height of 0 follows the window.
+    pub size: [f32; 2],
+    pub footer: f32,
+    /// What its edge takes.
+    pub inset: f32,
+    /// Between the names of the pages.
+    pub gap: f32,
+    /// The name of an option over its control, always.
+    pub is_stacked: bool,
+    /// A bar with the title and the search over the column and the page.
+    pub has_search_bar: bool,
+}
+
+/// Small measures and choices of the pieces.
+#[derive(Clone, Copy)]
+pub struct Detail {
+    /// The menus and the settings have an ink of their own, and not the one of the theme.
+    pub has_own_ink: bool,
+    /// Every row of a menu is full: the icon and the shortcut take the ink of the name.
+    pub are_rows_full: bool,
+    /// The frame of a window or of a menu is already whole.
+    pub are_frames_whole: bool,
+    /// Between the rows of a menu; 0 is a share of the row.
+    pub menu_gap: f32,
+    /// The letters of the numbers of a slider, in heights of a letter.
+    pub number_width: f32,
+    /// The rounding of a card with an explanation.
+    pub card: u8,
+    /// The finder: how far from the top (0 follows the window) and the air of the field.
+    pub finder_top: f32,
+    pub finder_air: i8,
+    /// The finder has the colour of a panel and does not dim the window.
+    pub is_finder_plain: bool,
+    pub tab_gap: f32,
+    pub are_tabs_small: bool,
+    /// The dot of a tab with changes takes the place of its close button, which only
+    /// appears under the pointer.
+    pub is_dot_in_close: bool,
+    /// In the project tree: the tools under the title, the rows together, folders without an
+    /// icon, and how much the names are over the plain colour of the theme.
+    pub are_tree_tools_below: bool,
+    pub is_tree_tight: bool,
+    pub are_folders_bare: bool,
+    pub tree_veil: f32,
+    pub is_tree_mark_plain: bool,
+    /// The width of the assistant, and the share of the PDF.
+    pub chat: f32,
+    pub pdf: f32,
+    /// Aged paper is a book with a binding.
+    pub has_binding: bool,
+}
+
+/// What a package starts from: Code says all of it, and the others start from Code.
+pub static START: Look = Look {
+    id: CODE,
+    name: "",
+    about: "",
+    themes: ["Code Dark", "Code Light"],
     is_light: false,
     icons: Set::Lines,
     font: fonts::SCREEN,
@@ -88,23 +254,74 @@ pub const MODERN_LOOK: Look = Look {
     pdf_bar: "bottom",
     controls: "symbols",
     controls_side: "right",
+    place: PLACES,
+    settings: Settings {
+        margin: 24.,
+        pad: 12.,
+        size: [920., 0.],
+        footer: 14.,
+        inset: 0.,
+        gap: 4.,
+        is_stacked: false,
+        has_search_bar: false,
+    },
+    detail: Detail {
+        has_own_ink: false,
+        are_rows_full: false,
+        are_frames_whole: false,
+        menu_gap: 0.,
+        number_width: 3.,
+        card: 8,
+        finder_top: 0.,
+        finder_air: 9,
+        is_finder_plain: false,
+        tab_gap: 3.,
+        are_tabs_small: false,
+        is_dot_in_close: false,
+        are_tree_tools_below: false,
+        is_tree_tight: false,
+        are_folders_bare: false,
+        tree_veil: 0.,
+        is_tree_mark_plain: false,
+        chat: 340.,
+        pdf: 0.5,
+        has_binding: false,
+    },
+    is_decorated: false,
 };
 
-pub static SKINS: [&dyn Skin; 6] = [
-    &Modern,
-    &super::orchard::Orchard,
-    &super::studio::Studio,
-    &super::blocks::Blocks,
-    &super::doll::Doll,
-    &super::code::Code,
-];
-
-pub fn look(id: &str) -> Option<&'static Look> {
-    SKINS
-        .iter()
-        .map(|skin| skin.look())
-        .find(|look| look.id == id)
-}
+const PLACES: Places = Places {
+    are_tools_below: false,
+    outside: [0.; 2],
+    do_problems_float: false,
+    are_problems_underlined: true,
+    is_file_with_tabs: false,
+    is_search_a_tool: false,
+    menu: Menu::Chosen,
+    can_menu_go_below: false,
+    menu_icons: &[],
+    start: &[
+        &[item(Piece::Menu, 0.)],
+        &[item(Piece::Project, 0.).yields()],
+    ],
+    center: &[],
+    end: &[
+        &[
+            item(Piece::SearchBox, 1080.).wide(210.),
+            item(Piece::Search, 0.),
+        ],
+        &[item(Piece::Gap, 1080.)],
+        &[item(Piece::CompileOnSave, 560.)],
+        &[item(Piece::Recipe, 980.), item(Piece::RecipeArrow, 560.)],
+        &[item(Piece::Compile, 480.), item(Piece::CompileIcon, 0.)],
+        &[item(Piece::Modes, 480.), item(Piece::FastIcon, 0.)],
+        &[item(Piece::Gap, 0.)],
+        &[item(Piece::Chat, 0.)],
+        &[item(Piece::Ai, 0.)],
+        &[item(Piece::Pdf, 0.)],
+        &[item(Piece::Settings, 0.)],
+    ],
+};
 
 /// Where to paint and with which colours.
 #[derive(Clone, Copy)]
@@ -138,231 +355,6 @@ impl Touch {
             _ => Self::Rest,
         }
     }
-}
-
-struct Modern;
-impl Skin for Modern {
-    fn look(&self) -> &'static Look {
-        &MODERN_LOOK
-    }
-}
-
-/// How each piece is made. What is written here is Modern.
-pub trait Skin: Sync {
-    fn look(&self) -> &'static Look;
-
-    /// The corner of buttons and fields, from the corner chosen for the interface.
-    fn button_radius(&self, chosen: u8) -> u8 {
-        chosen.min(6)
-    }
-    /// One uncovered rectangle of the window. Patterns use window coordinates so
-    /// neighboring pieces meet without restarting at each pane.
-    fn window(&self, _: &egui::Context, _: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
-        Shape::rect_filled(rect, 0., fill)
-    }
-    /// The colour of `window` at one point, for the pieces outside a round corner.
-    fn window_at(&self, _: Palette, _whole: Rect, _at: egui::Pos2, fill: Color32) -> Color32 {
-        fill
-    }
-    /// Behind the start page. The styles with space between the panes have one.
-    fn scene(&self, b: Brush, rect: Rect) {
-        b.painter
-            .add(self.window(b.painter.ctx(), b.p, rect, rect, b.p.frame));
-    }
-    fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
-        let line = (1., b.p.border);
-        match bar {
-            Bar::Top => b.painter.hline(rect.x_range(), rect.bottom() - 0.5, line),
-            Bar::Left => b.painter.vline(rect.right() - 0.5, rect.y_range(), line),
-            Bar::Status => b.painter.hline(rect.x_range(), rect.top() + 0.5, line),
-        };
-    }
-    /// The colour of the words in the status line.
-    fn status_ink(&self, p: Palette) -> Color32 {
-        p.soft
-    }
-    /// The strip with the title of a pane, or with the tabs.
-    fn head(&self, b: Brush, rect: Rect) {
-        let line = (1., b.p.border);
-        b.painter.hline(rect.x_range(), rect.bottom() - 0.5, line);
-    }
-    fn title(&self, text: &str) -> String {
-        text.to_owned()
-    }
-    /// The line around a pane.
-    fn pane_line(&self, _: Palette) -> Stroke {
-        Stroke::NONE
-    }
-    /// What goes over that line.
-    fn pane(&self, _: Brush, _: Rect, _radius: f32) {}
-    /// Inside a pane. The tool windows, and not the text nor the PDF, are `is_tool`.
-    fn pane_fill(
-        &self,
-        _: &egui::Context,
-        rect: Rect,
-        corners: egui::CornerRadius,
-        fill: Color32,
-        _is_tool: bool,
-    ) -> Shape {
-        Shape::rect_filled(rect, corners, fill)
-    }
-    /// Behind a pane, before it is filled.
-    fn pane_shadow(&self, _: Palette) -> Option<egui::Shadow> {
-        None
-    }
-
-    /// A button with a name.
-    fn button(&self, b: Brush, rect: Rect, kind: ButtonKind, touch: Touch, radius: f32) {
-        let p = b.p;
-        let is_hovered = touch == Touch::Hover;
-        let fill = match kind {
-            ButtonKind::Primary if is_hovered => p.accent.lerp_to_gamma(p.hot, 0.6),
-            ButtonKind::Primary => p.accent,
-            _ => touch_fill(p, touch),
-        };
-        // What is pressed and has a name is a pill.
-        let radius = if radius > 0. { rect.height() / 2. } else { 0. };
-        b.painter.rect_filled(rect, radius, fill);
-        if kind == ButtonKind::Secondary {
-            let color = if touch == Touch::On { p.soft } else { p.strong };
-            b.painter
-                .rect_stroke(rect, radius, (1., color), StrokeKind::Inside);
-        }
-    }
-    fn button_text(&self, p: Palette, kind: ButtonKind) -> Color32 {
-        match kind {
-            ButtonKind::Primary => contrast(p.accent),
-            ButtonKind::Secondary => p.fg,
-            ButtonKind::Icon => p.soft,
-        }
-    }
-    /// The square behind an icon, in the bars and in the titles.
-    fn tool(&self, b: Brush, rect: Rect, touch: Touch) {
-        b.painter.rect_filled(rect, 6., touch_fill(b.p, touch));
-    }
-    /// The colour of a line icon over it.
-    fn tool_ink(&self, p: Palette, _icon: &str, touch: Touch) -> Color32 {
-        if touch == Touch::Rest { p.soft } else { p.fg }
-    }
-    /// The size of the icon in a button of this side.
-    fn tool_icon(&self, side: f32) -> f32 {
-        crate::ui::icons::SIZE.min(side - 6.)
-    }
-    /// Behind a name of the main bar, such as the one of the project.
-    fn name(&self, b: Brush, rect: Rect, touch: Touch) {
-        if touch != Touch::Rest {
-            self.tool(b, rect, touch);
-        }
-    }
-    /// A page of a column of pages, and the colour of its name.
-    fn nav(&self, b: Brush, rect: Rect, touch: Touch) {
-        if touch == Touch::On {
-            self.tree_row(b, rect.expand2(vec2(6., 0.)));
-        } else {
-            self.tool(b, rect, touch);
-        }
-    }
-    fn nav_ink(&self, p: Palette, _is_on: bool) -> Color32 {
-        p.fg
-    }
-    /// A button of a side bar.
-    fn side_tool(&self, b: Brush, rect: Rect, touch: Touch) {
-        self.tool(b, rect, touch);
-    }
-    /// The groove of options side by side, and the piece that slides in it.
-    fn track(&self, b: Brush, rect: Rect) {
-        let fill = if b.p.is_dark() { b.p.bg } else { b.p.raised };
-        b.painter.rect_filled(rect, 6., fill);
-    }
-    fn knob(&self, b: Brush, rect: Rect) {
-        let fill = if b.p.is_dark() { b.p.raised } else { b.p.bg };
-        b.painter.rect_filled(rect.shrink(2.), 5., fill);
-    }
-    /// The words over the groove, `is_on` over the piece.
-    fn track_ink(&self, p: Palette, is_on: bool, is_hovered: bool) -> Color32 {
-        if is_on || is_hovered { p.fg } else { p.soft }
-    }
-    /// The words in it.
-    fn field_ink(&self, p: Palette) -> Color32 {
-        p.muted
-    }
-    /// The search box of the main bar.
-    fn field(&self, b: Brush, rect: Rect, is_hovered: bool) {
-        let line = if is_hovered { b.p.muted } else { b.p.border };
-        b.painter
-            .rect(rect, 6., b.p.bg, (1., line), StrokeKind::Inside);
-    }
-    fn switch_size(&self) -> Vec2 {
-        vec2(28., 16.)
-    }
-    /// Whether it is before the name, and not at the right edge.
-    fn is_switch_first(&self) -> bool {
-        false
-    }
-    /// `on` goes from 0 to 1 while it moves. Off, it is an outline with a small dot; on,
-    /// it is full.
-    fn switch(&self, b: Brush, rect: Rect, on: f32) {
-        let p = b.p;
-        let half = rect.height() / 2.;
-        b.painter
-            .rect_filled(rect, half, p.accent.gamma_multiply(on));
-        let line = p.muted.gamma_multiply(1. - on);
-        b.painter
-            .rect_stroke(rect, half, (1., line), StrokeKind::Inside);
-        let ink = p.soft.lerp_to_gamma(contrast(p.accent), on);
-        b.painter
-            .circle_filled(knob_center(rect, on), 4. + 1.6 * on, ink);
-    }
-
-    /// A value between two others: `x` is where the knob is.
-    fn slider(&self, b: Brush, track: Rect, x: f32, is_lit: bool) {
-        plain_slider(b, track, x, is_lit, 5.);
-    }
-
-    /// A row of a menu or a list, `is_lit` under the pointer.
-    fn row(&self, b: Brush, rect: Rect, is_lit: bool) {
-        if is_lit {
-            b.painter.rect_filled(rect, 6., press_fill(b.p));
-        }
-    }
-    /// The colour of its text.
-    fn row_ink(&self, p: Palette, _is_lit: bool) -> Color32 {
-        p.fg
-    }
-    /// The chosen row of the project tree.
-    fn tree_row(&self, b: Brush, rect: Rect) {
-        let row = rect.shrink2(vec2(6., 0.));
-        b.painter
-            .rect_filled(row, 6., b.p.accent.gamma_multiply(0.24));
-    }
-    /// The groove behind the tabs.
-    fn tab_track(&self, _: &egui::Context, rect: Rect, p: Palette) -> Shape {
-        Shape::hline(rect.x_range(), rect.bottom() - 0.5, (1., p.border))
-    }
-    /// A tab, which goes behind its name. The line is the colour of the text: blue is
-    /// selection.
-    fn tab(&self, _: &egui::Context, rect: Rect, p: Palette, touch: Touch) -> Shape {
-        let mut line = rect.shrink2(vec2(8., 0.));
-        line.min.y = line.max.y - 2.;
-        let is_on = touch == Touch::On;
-        Shape::rect_filled(line, 0., if is_on { p.fg } else { Color32::TRANSPARENT })
-    }
-    /// A button of the window, 0 to 3: pin, minimize, maximize, close. `lit` is how much
-    /// the pointer lights it, and `seen` how much it shows.
-    fn window_button(&self, _: Brush, _: Rect, _index: usize, _lit: f32, _seen: f32) {}
-    /// The colour of its symbol.
-    fn window_ink(&self, p: Palette, _index: usize, lit: f32) -> Color32 {
-        p.soft.lerp_to_gamma(p.fg, lit)
-    }
-    /// The frame of a window over the others, and the one of a menu.
-    fn modal_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
-        window_frame(style, p.panel)
-    }
-    fn popup_frame(&self, style: &egui::Style) -> egui::Frame {
-        egui::Frame::menu(style)
-    }
-    /// The egui visuals that are of the style, after the ones all of them have.
-    fn visuals(&self, _: &mut egui::Style, _: Palette) {}
 }
 
 /// A line with a ring in it, full on the left.
@@ -400,7 +392,7 @@ pub fn knob_center(rect: Rect, on: f32) -> egui::Pos2 {
     pos2(x, rect.center().y)
 }
 
-pub struct Graphic(pub &'static dyn Skin);
+pub struct Graphic(pub &'static Package);
 
 /// The measures are for text at 13 and grow with it.
 pub fn unit(c: &Config, at_13: f32) -> f32 {
@@ -471,13 +463,13 @@ fn status_item(ui: &mut Ui, c: &Config, text: &str, color: Color32) -> Response 
 }
 
 impl UiStyle for Graphic {
-    fn skin(&self) -> &'static dyn Skin {
+    fn skin(&self) -> &'static Package {
         self.0
     }
     fn schema(&self) -> &'static [StyleParamSpec] {
-        match self.0.look().id {
-            "studio" | "orchard" | "blocks" | "doll" => MODERN_SCHEMA,
-            _ => &MODERN_SCHEMA[1..],
+        match self.0.look().is_decorated {
+            true => GRAPHIC_SCHEMA,
+            false => &GRAPHIC_SCHEMA[1..],
         }
     }
     fn defaults(&self) -> toml::Table {
@@ -657,8 +649,8 @@ impl UiStyle for Graphic {
         self.0.modal_frame(style, p)
     }
     /// The same as the menus of the bar (the menu frame of egui, made by `visuals`).
-    fn popup_frame(&self, style: &egui::Style, _: Palette) -> egui::Frame {
-        self.0.popup_frame(style)
+    fn popup_frame(&self, style: &egui::Style, p: Palette) -> egui::Frame {
+        self.0.popup_frame(style, p)
     }
     fn row_height(&self, c: &Config) -> f32 {
         unit(c, self.0.look().row).max(20.)
@@ -708,9 +700,6 @@ impl UiStyle for Graphic {
     }
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily) {
         (self.0.look().font, egui::FontFamily::Proportional)
-    }
-    fn terminal_labels(&self) -> bool {
-        false
     }
     fn paint_tab_track(
         &self,
@@ -790,9 +779,6 @@ impl UiStyle for Graphic {
         }
         indent + 34.
     }
-    fn has_shell(&self) -> bool {
-        true
-    }
     fn tab_height(&self, c: &Config) -> f32 {
         unit(c, self.0.look().tab).max(26.)
     }
@@ -832,7 +818,7 @@ impl UiStyle for Graphic {
 fn only_the_open_tab_is_underlined() {
     let ctx = egui::Context::default();
     let c = Config {
-        ui_style: MODERN.into(),
+        ui_style: super::MODERN.into(),
         ..Config::default()
     };
     let p = crate::theme::palette(&c);
@@ -846,11 +832,14 @@ fn only_the_open_tab_is_underlined() {
         });
     });
     output.textures_delta.clear();
-    let lines: Vec<_> = output
-        .shapes
-        .iter()
-        .filter_map(|item| match &item.shape {
-            Shape::Rect(rect) if rect.fill == p.fg => Some(rect.rect),
+    // The layers of a piece are one shape.
+    let shapes = output.shapes.iter().flat_map(|item| match &item.shape {
+        egui::Shape::Vec(layers) => layers.as_slice(),
+        shape => std::slice::from_ref(shape),
+    });
+    let lines: Vec<_> = shapes
+        .filter_map(|shape| match shape {
+            egui::Shape::Rect(rect) if rect.fill == p.fg => Some(rect.rect),
             _ => None,
         })
         .collect();
@@ -862,19 +851,27 @@ fn only_the_open_tab_is_underlined() {
 fn panes_differ_from_the_frame_and_follow_the_opacity() {
     for (name, p) in crate::theme::all() {
         let c = Config {
-            ui_style: MODERN.into(),
+            ui_style: CODE.into(),
             theme: name.clone(),
             ..Config::default()
         };
-        let frame = Graphic(SKINS[0]).pane_frame(&c, p).unwrap();
-        assert_ne!(frame.fill, Graphic(SKINS[0]).window_fill(p), "{name}");
+        let frame = Graphic(Package::code()).pane_frame(&c, p).unwrap();
+        assert_ne!(
+            frame.fill,
+            Graphic(Package::code()).window_fill(p),
+            "{name}"
+        );
         assert_eq!(frame.fill.a(), 255);
         let clear = Config {
             window_opacity: 0.4,
             ..c
         };
         assert_eq!(
-            Graphic(SKINS[0]).pane_frame(&clear, p).unwrap().panel.a(),
+            Graphic(Package::code())
+                .pane_frame(&clear, p)
+                .unwrap()
+                .panel
+                .a(),
             102
         );
     }
@@ -884,7 +881,7 @@ fn panes_differ_from_the_frame_and_follow_the_opacity() {
 fn status_items_ellipsize_instead_of_overlapping() {
     let ctx = egui::Context::default();
     let c = Config {
-        ui_style: MODERN.into(),
+        ui_style: CODE.into(),
         ..Config::default()
     };
     let mut rects = Vec::new();
@@ -892,7 +889,7 @@ fn status_items_ellipsize_instead_of_overlapping() {
         ui.allocate_ui(vec2(120., 22.), |ui| {
             ui.horizontal(|ui| {
                 for text in ["LuaLaTeX + Biber (full build)", "Ln 92, Col 1"] {
-                    rects.push(Graphic(SKINS[0]).badge(ui, &c, text).rect);
+                    rects.push(Graphic(Package::code()).badge(ui, &c, text).rect);
                 }
             });
         });

@@ -191,7 +191,7 @@ const KEYS: &[Key] = &[
     app("editor", "complete", "Ctrl+Space", "asks for the suggestions of commands, citations and files", Action::Complete),
     app("editor", "suggest", "", "a change to the selection, for someone to accept", Action::Suggest),
     app("editor", "suggestions", "", "the ones that wait in the project", Action::Suggestions),
-    app("editor", "draw_outside", "", "the TikZ or CeTZ drawing at the cursor, in the program of the settings", Action::DrawOutside),
+    app("editor", "draw_outside", "", "the TikZ or CeTZ drawing at the cursor, in a program installed apart", Action::DrawOutside),
     app("editor", "extract_selection", "Ctrl+Shift+X", "moves it to a new file, included in its place", Action::Extract),
     app("editor", "toggle_fold", "Ctrl+Shift+[ | Ctrl+Shift+]", "hides or shows the section or environment", Action::ToggleFold),
     app("editor", "fold_all", "Ctrl+Alt+[", "", Action::FoldAll),
@@ -211,6 +211,7 @@ const KEYS: &[Key] = &[
     app("format", "insert_equation", "Alt+E", "", Action::Tool(Tool::Equation)),
     app("format", "insert_table", "Alt+T", "edits the table under the cursor, if there is one", Action::Tool(Tool::Table)),
     app("format", "insert_reference", "Alt+R", "searches the project, Zotero, Mendeley, Crossref and arXiv", Action::Tool(Tool::References)),
+    app("format", "writing_helper", "Alt+H", "finds how to write something: equations one below the other, two pictures side by side", Action::Tool(Tool::Helper)),
     app("format", "paste_image", "Ctrl+Alt+V", "saves the picture and writes its figure", Action::PasteImage),
 
     app("tools", "toggle_ai", "F9 | Ctrl+Shift+A", "", Action::Ai),
@@ -320,6 +321,12 @@ fn vim_key(key: egui::Key) -> bool {
         key,
         OpenBracket | CloseBracket | F | V | H | G | Z | Y | L | I | R | D | U | B
     )
+}
+
+/// The stable name of a command, which `keybinds.toml` and the styles use.
+pub fn name_of(action: Action) -> Option<&'static str> {
+    let own = KEYS.iter().find(|key| key.4 == Bound::App(action));
+    own.map(|key| key.1)
 }
 
 fn parse_key(name: &str) -> Option<egui::Key> {

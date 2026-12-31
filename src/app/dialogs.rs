@@ -191,6 +191,10 @@ impl Texterm {
             self.door_dialog(ctx);
             return;
         }
+        if self.naming.is_some() && self.pending.is_none() && self.notices.is_none() {
+            self.naming_dialog(ctx);
+            return;
+        }
         if self.collaboration.dialog.is_some() && self.pending.is_none() && self.notices.is_none() {
             self.join_dialog(ctx);
             return;
@@ -289,8 +293,6 @@ impl Texterm {
             self.extraction_dialog(ctx);
         } else if self.suggesting.is_some() {
             self.suggest_dialog(ctx);
-        } else if self.suggestions.is_some() {
-            self.suggestions_dialog(ctx);
         }
     }
 
@@ -516,15 +518,33 @@ impl Texterm {
         }
     }
 
+    /// Opens this project to others, with the settings on the screen.
+    pub(super) fn start_session(&mut self, ctx: &Context) {
+        if self.asks_name(naming::After::Host) {
+            return;
+        }
+        let draft = self.settings.as_ref().unwrap_or(&self.config).clone();
+        if draft.display_name != self.config.display_name {
+            let mut config = self.config.clone();
+            config.display_name.clone_from(&draft.display_name);
+            self.persist(config, ctx);
+            if self.notices.is_some() {
+                return;
+            }
+        }
+        let is_clean = |b: &DocumentBuffer| !b.dirty && b.session_created_images.is_empty();
+        let clean =
+            self.build.is_none() && self.saving.is_empty() && self.buffers.iter().all(is_clean);
+        self.collaboration
+            .start(self.project.project_root.as_deref(), &draft, clean);
+        if self.collaboration.running() {
+            self.config.modules.set(Module::Collab, true);
+            self.server_starting = true;
+        }
+    }
+
     fn settings_dialog(&mut self, ctx: &Context) {
         use ui::dialogs::HOST_WARNING;
-        let clean = self.build.is_none()
-            && self.saving.is_empty()
-            && self
-                .buffers
-                .iter()
-                .all(|b| !b.dirty && b.session_created_images.is_empty());
-
         let Some(draft) = &mut self.settings else {
             return;
         };
@@ -555,22 +575,7 @@ impl Texterm {
         if let Some(action) = action {
             match action {
                 SettingsAction::StartServer => {
-                    let draft = draft.clone();
-                    if draft.display_name != self.config.display_name {
-                        let mut config = self.config.clone();
-                        config.display_name.clone_from(&draft.display_name);
-                        self.persist(config, ctx);
-                        if self.notices.is_some() {
-                            return;
-                        }
-                    }
-                    self.collaboration
-                        .start(self.project.project_root.as_deref(), &draft, clean);
-
-                    if self.collaboration.running() {
-                        self.config.modules.set(Module::Collab, true);
-                        self.server_starting = true;
-                    }
+                    self.start_session(ctx);
                     ctx.request_repaint();
                     return;
                 }
@@ -594,6 +599,12 @@ impl Texterm {
                 }
                 SettingsAction::Notice(text) => {
                     self.notices = Some(text);
+                    ctx.request_repaint();
+                    return;
+                }
+                SettingsAction::StylesChanged => {
+                    ui::styles::load(&mut self.config, true);
+                    self.next_fonts = Some(crate::ui::fonts::load(ctx, &self.config));
                     ctx.request_repaint();
                     return;
                 }
@@ -697,6 +708,7 @@ impl Texterm {
     fn cheatsheet_dialog(&mut self, action: Action, ctx: &Context) {
         let id = Id::new("cheatsheets");
         let mut switch = None;
+        let mut is_helper = false;
         let modal = ui::help_modals::modal(id)
             .frame(
                 ui::styles::active(&self.config)
@@ -717,6 +729,8 @@ impl Texterm {
                                 switch = Some(tab);
                             }
                         }
+                        let label = crate::i18n::tr("Writing helper");
+                        is_helper = ui::widgets::tab(ui, palette, label, false).clicked();
                     });
                     ui.add_space(4.);
                     ui::help_modals::search(ui);
@@ -755,7 +769,11 @@ impl Texterm {
                         }
                     });
             });
-        if let Some(tab) = switch {
+        if is_helper {
+            self.info = None;
+            ui::help_modals::forget_search(ctx);
+            self.open_tool(crate::editor::keymap::Tool::Helper, ctx);
+        } else if let Some(tab) = switch {
             self.info = Some(tab);
             self.cheatsheet = tab;
         } else if modal.should_close() {
@@ -1090,6 +1108,8 @@ impl Texterm {
             || self.version_label.is_some()
             || self.versions.is_some()
             || self.diffs.discard.is_some()
+            || self.naming.is_some()
+            || self.suggesting.is_some()
             || self.collaboration.dialog.is_some()
             || self.finder.is_some()
             || self.themes.is_some()

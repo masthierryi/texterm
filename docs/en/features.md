@@ -1,7 +1,8 @@
 # Features
 
 What texterm does, by subject, with the limits of each part. What stayed out is in
-[Scope](scope.md).
+[Scope](scope.md), and [every command](commands.md) has its own line: how to open it, and whether it goes online.
+[How each feature works](how-it-works.md) has the use, the options and what is behind each one.
 
 ## Three formats, one way of working
 
@@ -27,11 +28,13 @@ does not have is dimmed.
   \right)`. Typing `(`, `[` or `$` over a selection wraps it.
 - **Insert windows**: symbols (`Alt+S`), equations with a preview (`Alt+E`), tables and matrices as
   in a spreadsheet (`Alt+T`), references (`Alt+R`), pasted pictures (`Ctrl+Alt+V`) or dropped ones.
+- **Writing helper** (`Alt+H`): say what you want, such as *one equation on top of another*, and it shows
+  the code for the open document, ready to insert, beside the same in LaTeX or Typst.
 - **A drawing in its own program.** *Insert > Edit drawing in another program* opens the TikZ or
-  CeTZ drawing at the cursor in the program you chose (TikZiT, KTikZ…); each save there comes back
-  as an edit here.
+  CeTZ drawing at the cursor in TikZiT, KTikZ or another, which
+  [you install apart](configuration.md#drawings); each save there comes back as an edit here.
 - **Outline** of the whole document, **folds**, and a selection that becomes a file of its own
-  (`Ctrl+Shift+X`).
+  (right button, or `Ctrl+Shift+X`).
 - **Spelling** in several languages at once, and **grammar** from a table of common mistakes in
   Portuguese, English and Spanish. Both offline.
 - **Checks while you type**: environments and braces that do not close, missing files, repeated
@@ -83,7 +86,7 @@ way. In Typst and Markdown, about 96 % in 36 documents.
   access to the repository on GitHub, GitLab, Gitea and Forgejo.
 - **References** from the project, Crossref, arXiv, DOI, Zotero and Mendeley.
 - **Templates**: eighteen with the program, a gallery of more, and yours.
-- **Other programs**: import from Word, LibreOffice and HTML and export to them, with Pandoc. What
+- **Other programs**: import from Word, LibreOffice, HTML, EPUB and others and export to them, with Pandoc. What
   did not cross is listed.
 - Recovery of unsaved text after a crash, and a side-by-side comparison when another program changes
   an open file.

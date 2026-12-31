@@ -56,21 +56,18 @@ const COLORS: [[u32; 6]; 16] = [
 /// The themes made for a style of the interface: they always come, as those of Zed. The
 /// six colours of `COLORS`, then the frame and the panels.
 #[rustfmt::skip]
-const OF_STYLES: [(&str, [u32; 8]); 8] = [
+const OF_STYLES: [(&str, [u32; 8]); 2] = [
     ("Terminal Dark",  [0x14161b, 0xd9dce3, 0x8ccfc7, 0xc3a8f5, 0xabd99a, 0xe8b974, 0x1b1e25, 0x16181e]),
     ("Terminal Light", [0xf1f1ee, 0x24272c, 0x0b6b66, 0x6b46b5, 0x2f6f2a, 0x8a4b08, 0xe6e6e1, 0xeeeeea]),
-    ("Orchard Dark",  [0x1c1c21, 0xf2f2f7, 0x4a9dff, 0xc583f0, 0x5ed37a, 0xffa94d, 0x26262e, 0x25252c]),
-    ("Orchard Light", [0xfdfdff, 0x1d1d1f, 0x0a68d8, 0x8a3fc7, 0x1f7a3a, 0xa35400, 0xe9edf6, 0xf4f6fb]),
-    ("Studio Dark",   [0x1b1b22, 0xdcdce4, 0x8f7bff, 0xd08cd8, 0x63c7a8, 0xe0a070, 0x25252e, 0x212129]),
-    ("Studio Light",  [0xffffff, 0x1f1f24, 0x5a3fc0, 0x8a2f94, 0x1d6f52, 0x9a4a12, 0xeceaf6, 0xf6f5fb]),
-    ("Doll Night",    [0x2b1424, 0xffe6f3, 0xff6fb5, 0xd6a2ff, 0x8fe3c4, 0xffc46b, 0x54204a, 0x381a30]),
-    ("Doll Day",      [0xfffafd, 0x55203c, 0xe0217f, 0x8b3fb8, 0x1d7a62, 0xa8541a, 0xffc9e2, 0xfff0f7]),
 ];
-/// The ones of Blocks derive the frame and the panels from the six colours.
-#[rustfmt::skip]
-const OF_BLOCKS: [(&str, [u32; 6]); 2] = [
-    ("Blocks Night", [0x1c2024, 0xf6f3e9, 0x81d9d4, 0xffca83, 0x81d461, 0xf7b34d]),
-    ("Blocks Day",   [0xfff7e1, 0x36291e, 0x116769, 0x944f35, 0x39722b, 0x934712]),
+/// The styles that left the program and are now packages, each with its dark theme and its
+/// light one.
+pub const MOVED: [(&str, [&str; 2]); 5] = [
+    ("modern_gui", ["Graphite Dark", "Graphite Light"]),
+    ("orchard", ["Orchard Dark", "Orchard Light"]),
+    ("studio", ["Studio Dark", "Studio Light"]),
+    ("blocks", ["Blocks Night", "Blocks Day"]),
+    ("doll", ["Doll Night", "Doll Day"]),
 ];
 
 fn of_styles() -> impl Iterator<Item = (String, Palette)> {
@@ -81,43 +78,19 @@ fn of_styles() -> impl Iterator<Item = (String, Palette)> {
         palette.raised = palette.panel.lerp_to_gamma(palette.fg, 0.11);
         (*name, palette)
     });
-    let blocks = OF_BLOCKS.iter().map(|(name, colors)| (*name, mix(*colors)));
     let whole = PALETTES.iter().map(|(name, p)| (*name, *p));
-    let all = whole.chain(mixed).chain(blocks);
-    all.map(|(name, palette)| (name.to_owned(), palette))
+    whole
+        .chain(mixed)
+        .map(|(name, palette)| (name.to_owned(), palette))
 }
 
 const fn rgb(v: u32) -> C {
     C::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-/// The themes that say every color. Graphite is the usual one, with the colors of fea
-/// (`theme.h`): the frame is a neutral gray, so as not to pull the color of the document;
-/// blue is selection and action, green is right, amber is care and red is error. In the
-/// text of the editor the colors are the ones of the chart series, in the same lightness.
-/// Code goes with the style of the same name.
+/// The themes that say every color. Code goes with the style of the same name.
 #[rustfmt::skip]
-const PALETTES: [(&str, Palette); 4] = [
-    ("Graphite Dark", Palette {
-        bg: rgb(0x1d1d1d), fg: rgb(0xe4e4e4), accent: rgb(0x3f72f5), surface: rgb(0x272727),
-        border: rgb(0x363636), muted: rgb(0x878787), line: rgb(0x252525), selection: rgb(0x2c437e),
-        cursor: rgb(0xe4e4e4), keyword: rgb(0xa88ff8), command: rgb(0x5b8bff),
-        environment: rgb(0x2fc9b6), brace: rgb(0xb0b0b0), math: rgb(0xe8c84c),
-        comment: rgb(0x878787), string: rgb(0x3fc07c), number: rgb(0xff8f42),
-        error: rgb(0xf76d67), warning: rgb(0xeba534), frame: rgb(0x1f1f1f), panel: rgb(0x272727),
-        soft: rgb(0xb0b0b0), success: rgb(0x3fc07c), raised: rgb(0x3b3b3b), strong: rgb(0x4b4b4b),
-        hot: rgb(0x5b8bff),
-    }),
-    ("Graphite Light", Palette {
-        bg: rgb(0xffffff), fg: rgb(0x222222), accent: rgb(0x2f5fe8), surface: rgb(0xf9f9f9),
-        border: rgb(0xe0e0e0), muted: rgb(0x7a7a7a), line: rgb(0xf4f4f4), selection: rgb(0xc0cff8),
-        cursor: rgb(0x222222), keyword: rgb(0x6d4fd6), command: rgb(0x2f5fe8),
-        environment: rgb(0x0a8074), brace: rgb(0x545454), math: rgb(0x9c7a00),
-        comment: rgb(0x7a7a7a), string: rgb(0x137a40), number: rgb(0xcf560c),
-        error: rgb(0xc92a25), warning: rgb(0x9a6100), frame: rgb(0xf0f0f0), panel: rgb(0xf9f9f9),
-        soft: rgb(0x545454), success: rgb(0x137a40), raised: rgb(0xe6e6e6), strong: rgb(0xc7c7c7),
-        hot: rgb(0x204dcc),
-    }),
+const PALETTES: [(&str, Palette); 2] = [
     ("Code Dark", Palette {
         bg: rgb(0x1e1e1e), fg: rgb(0xd4d4d4), accent: rgb(0x007acc), surface: rgb(0x252526),
         border: rgb(0x454545), muted: rgb(0x929292), line: rgb(0x252526), selection: rgb(0x264f78),
@@ -148,6 +121,15 @@ macro_rules! palette {
         pub struct Palette {
             $(pub $name: C,)*
             $(pub $extra: C,)*
+        }
+
+        /// The color of a name, for who chooses it while the program runs.
+        pub fn role(name: &str) -> Option<fn(&Palette) -> C> {
+            Some(match name {
+                $(stringify!($name) => |p| p.$name,)*
+                $(stringify!($extra) => |p| p.$extra,)*
+                _ => return None,
+            })
         }
 
         #[derive(Serialize, Deserialize)]
@@ -249,6 +231,8 @@ fn mix(colors: [u32; 6]) -> Palette {
 }
 
 static LOADED: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
+/// The themes of the installed packages of styles, after all the others.
+static OF_PACKAGES: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
 /// Whether the system asks for light windows.
 static SYSTEM_IS_LIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -314,6 +298,10 @@ fn color(value: &str) -> io::Result<C> {
 pub struct Catalog(Vec<(String, Palette)>);
 
 impl Catalog {
+    pub fn themes(self) -> Vec<(String, Palette)> {
+        self.0
+    }
+
     pub fn parse(text: &str) -> io::Result<Self> {
         let file: File = toml::from_str(text).map_err(io::Error::other)?;
         let mut themes: Vec<(String, Palette)> = Vec::new();
@@ -352,6 +340,11 @@ pub fn reload() -> io::Result<String> {
     Ok(text)
 }
 
+/// Lists the themes of the installed packages, in place of the ones listed before.
+pub fn set_packages(themes: Vec<(String, Palette)>) {
+    *OF_PACKAGES.write().unwrap() = themes;
+}
+
 /// All the themes, the dark ones first, by name.
 pub fn all() -> Vec<(String, Palette)> {
     let mut all = LOADED.read().unwrap().clone();
@@ -361,6 +354,11 @@ pub fn all() -> Vec<(String, Palette)> {
             .map(|(i, n)| (n.to_string(), self::builtin(i)))
             .collect();
         all.extend(zed::shipped());
+    }
+    for (name, palette) in OF_PACKAGES.read().unwrap().iter() {
+        if !all.iter().any(|(known, _)| known == name) {
+            all.push((name.clone(), *palette));
+        }
     }
     all.sort_by_key(|(name, p)| (!p.is_dark(), name.to_lowercase()));
     all
@@ -381,6 +379,21 @@ pub fn current(c: &Config) -> &str {
     }
 }
 
+/// The theme that is seen: Code is in the place of one that moved and is not installed.
+pub fn shown(c: &Config) -> &str {
+    let name = current(c);
+    for (_, [dark, light]) in MOVED {
+        if (name == dark || name == light) && find(name).is_none() {
+            return if name == dark {
+                "Code Dark"
+            } else {
+                "Code Light"
+            };
+        }
+    }
+    name
+}
+
 /// Uses a theme and keeps it as the light or the dark one.
 pub fn choose(c: &mut Config, name: &str) {
     let is_dark = find(name).is_none_or(|p| p.is_dark());
@@ -399,7 +412,7 @@ pub fn choose(c: &mut Config, name: &str) {
 
 /// Goes from the dark theme to the light one, or back.
 pub fn toggle_light(c: &mut Config) {
-    let next = if find(current(c)).is_none_or(|p| p.is_dark()) {
+    let next = if find(shown(c)).is_none_or(|p| p.is_dark()) {
         c.theme_light.clone()
     } else {
         c.theme_dark.clone()
@@ -418,10 +431,15 @@ pub fn find(name: &str) -> Option<Palette> {
             let mut shipped = zed::shipped().into_iter();
             shipped.find(|(n, _)| n == name).map(|(_, p)| p)
         })
+        .or_else(|| {
+            let packages = OF_PACKAGES.read().unwrap();
+            let theme = packages.iter().find(|(n, _)| n == name);
+            theme.map(|(_, p)| *p)
+        })
 }
 
 pub fn palette(c: &Config) -> Palette {
-    let mut palette = find(current(c)).unwrap_or_else(|| builtin(0));
+    let mut palette = find(shown(c)).unwrap_or_else(|| builtin(0));
     let custom = [
         (&mut palette.bg, c.bg_color),
         (&mut palette.fg, c.fg_color),

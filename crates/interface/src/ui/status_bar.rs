@@ -320,6 +320,23 @@ pub fn recipe_menu(
     (chosen, recipe, is_open)
 }
 
+/// How many of these widths, from the most to the least important, fit side by side.
+pub fn fitting(room: f32, widths: &[f32]) -> usize {
+    let ends = widths.iter().scan(0., |end, width| {
+        *end += width;
+        Some(*end)
+    });
+    ends.take_while(|end| *end <= room).count()
+}
+
+#[test]
+fn the_least_important_leaves_first() {
+    let widths = [30., 20., 0., 50.];
+    for (room, kept) in [(100., 4), (99., 3), (50., 3), (49., 1), (29., 0)] {
+        assert_eq!(fitting(room, &widths), kept, "{room}");
+    }
+}
+
 /// A button of the terminal: a symbol of the keyboard, with its name for who points at it
 /// and for a screen reader.
 pub fn symbol(
@@ -337,6 +354,7 @@ pub fn symbol(
 
 /// What the terminal offers for a document, in symbols: `[p] >> |> ^`, for the PDF, the
 /// draft, compiling and the recipes, or `<*>` in Fast Mode. Laid out from right to left.
+/// `has_draft` and `has_pdf` say whether these two still fit.
 pub fn actions(
     ui: &mut Ui,
     s: &Strings,
@@ -344,6 +362,7 @@ pub fn actions(
     keys: &Bindings,
     running: bool,
     format: Format,
+    [has_draft, has_pdf]: [bool; 2],
 ) -> (Option<Action>, Option<Way>, bool) {
     let p = crate::theme::palette(c);
     let tip = |action: Action, label: &str| {
@@ -396,10 +415,13 @@ pub fn actions(
         chosen = Some(Compile);
     }
     if !c.inline_preview {
-        for (action, mark, help) in [
-            (DraftRun, ">>", s.draft_help.as_str()),
-            (TogglePdf, "[p]", ""),
+        for (action, mark, help, fits) in [
+            (DraftRun, ">>", s.draft_help.as_str(), has_draft),
+            (TogglePdf, "[p]", "", has_pdf),
         ] {
+            if !fits {
+                continue;
+            }
             let button = ui
                 .add_enabled_ui(action.fits(format), |ui| {
                     symbol(ui, c, mark, action.label(s), p.soft)
@@ -427,7 +449,15 @@ fn a_build_moves_nothing_in_the_status_line() {
     let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
         for (i, running) in [false, true].into_iter().enumerate() {
             ui.horizontal(|ui| {
-                actions(ui, &Strings::default(), &c, &keys, running, Format::Latex);
+                actions(
+                    ui,
+                    &Strings::default(),
+                    &c,
+                    &keys,
+                    running,
+                    Format::Latex,
+                    [true; 2],
+                );
                 widths[i] = ui.min_rect().width();
             });
         }
@@ -459,7 +489,8 @@ fn dropup_runs_once_above_the_status_bar() {
                     .exact_size(24.)
                     .show(ui, |ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            selected = actions(ui, &s, &c, &keys, false, Format::Latex).1;
+                            selected =
+                                actions(ui, &s, &c, &keys, false, Format::Latex, [true; 2]).1;
                         });
                     });
             },

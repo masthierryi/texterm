@@ -170,6 +170,50 @@ impl References {
     }
 }
 
+/// An entry in the list, with the title in italics. The pointer only changes the
+/// background, and nothing moves; every other row (`is_even`) is a little brighter.
+fn entry_row(ui: &mut egui::Ui, entry: &Entry, is_even: bool, is_selected: bool) -> egui::Response {
+    const AIR: egui::Vec2 = egui::vec2(6., 4.);
+    let [who, title] = entry.who_and_title();
+    let color = match is_selected {
+        true => ui.visuals().selection.stroke.color,
+        false => ui.visuals().text_color(),
+    };
+    let plain = egui::TextFormat::simple(egui::TextStyle::Body.resolve(ui.style()), color);
+    let italics = egui::TextFormat {
+        italics: true,
+        ..plain.clone()
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_width = ui.available_width() - 2. * AIR.x;
+    let space = if who.is_empty() || title.is_empty() {
+        0.
+    } else {
+        6.
+    };
+    job.append(&who, 0., plain);
+    job.append(&title, space, italics);
+    let text = ui.painter().layout_job(job);
+    let size = egui::vec2(ui.available_width(), text.size().y + 2. * AIR.y);
+    let (rect, row) = ui.allocate_exact_size(size, egui::Sense::click());
+    let visuals = ui.visuals();
+    let fill = if is_selected {
+        visuals.selection.bg_fill
+    } else if row.hovered() || row.has_focus() {
+        visuals.widgets.hovered.weak_bg_fill
+    } else if is_even {
+        visuals.text_color().gamma_multiply(0.05)
+    } else {
+        egui::Color32::TRANSPARENT
+    };
+    ui.painter().rect_filled(rect, 0., fill);
+    ui.painter().galley(rect.min + AIR, text, color);
+    let name = entry.summary();
+    let kind = egui::WidgetType::SelectableLabel;
+    row.widget_info(|| egui::WidgetInfo::selected(kind, true, is_selected, &name));
+    row
+}
+
 impl Panel for References {
     fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer> {
         if let Some(found) = self.waiting.as_ref().and_then(|rx| rx.try_recv().ok()) {
@@ -265,9 +309,10 @@ impl Panel for References {
                         );
                     }
                     Ok(entries) => {
+                        ui.spacing_mut().item_spacing.y = 0.;
                         for (i, entry) in entries.iter().enumerate() {
                             let is_selected = self.selected == Some(i);
-                            let row = ui.selectable_label(is_selected, entry.summary());
+                            let row = entry_row(ui, entry, i % 2 == 1, is_selected);
                             if row.clicked() {
                                 self.selected = Some(i);
                             }

@@ -116,29 +116,32 @@ follow the system.
 ![Changing the style](../../assets/screenshots/styles.gif)
 
 A style is the shape of the interface: corners, spaces, buttons, icons and letters. Each one opens
-with a dark and a light theme made for it, and remembers its own options.
+with a dark and a light theme made for it, and remembers its own options. Code and TUI come with the
+program. The others are packages: download the ZIP from [`styles/`](https://github.com/masthierryi/texterm/tree/main/styles)
+and choose **Settings > Appearance > Import Style…**. Who used one of them before keeps the choice, and
+sees Code until the import.
 
 | Style | |
 | --- | --- |
-| Modern | Neutral gray and thin rules; color is left for what has a meaning |
+| Code | The arrangement of the usual code editors: curved tabs, compact menus, the project in the middle of the bar |
+| TUI | A terminal, like Neovim and zathura |
+| Modern (`modern_gui.zip`) | Neutral gray and thin rules; color is left for what has a meaning |
 | Orchard | Glass, soft surfaces and space |
 | Studio | A drafting table: straight corners and compact |
 | Blocks | A room of oak and stone, with the tools in an inventory, a heart for each two errors and the lines you wrote as experience |
 | Doll | A toy box: pink, round and shiny |
-| Code | The arrangement of the usual code editors: curved tabs, compact menus, the project in the middle of the bar |
-| TUI | A terminal, like Neovim and zathura |
 
-To make another, **Settings > Appearance** exports a guide (`STYLE_SPEC.md`) with every option and a
-template. Copy it to `styles/my-style.toml`:
+To change the options of one and keep the result with a name, **Settings > Appearance** exports a guide
+(`STYLE_SPEC.md`) with every option and a template. Copy it to `styles/my-style.toml`:
 
 ```toml
-base_style = "modern_gui"
+base_style = "code"            # tui, code or an installed package
 corner_radius = 4
 icons_dir = "my-style/icons"   # SVG; what is missing comes from the program
 ```
 
-To make one from a screenshot, by hand or with an AI assistant, there is
-[a guide of its own](https://github.com/masthierryi/texterm/blob/main/CUSTOMIZING.md).
+To change how each piece is drawn, or to copy a screenshot by hand or with an AI assistant, make a package:
+[RICING.md](https://github.com/masthierryi/texterm/blob/main/RICING.md) has the whole format.
 
 ## Panels
 
@@ -169,8 +172,20 @@ public in this repository. Register one, free, in a minute:
 
 ## Drawings
 
-`drawing_program` names what opens a TikZ or CeTZ drawing: TikZiT, KTikZ, TikzEdt or another. Empty,
-it is the program the system uses for `.tikz` files.
+**texterm does not draw: you need another program, installed apart.** *Insert > Edit drawing in another
+program* opens the drawing at the cursor in it, and each save there comes back to the document.
+
+1. Install one: [TikZiT](https://tikzit.github.io) for diagrams of nodes and edges (it reads only a part
+   of TikZ), or [KTikZ / QtikZ](https://github.com/fhackenberger/ktikz) or TikzEdt, where you write the
+   code beside its picture.
+2. texterm finds these by themselves, in the `PATH` and in the usual folders. **Settings > LaTeX >
+   Drawings** shows which one it found.
+3. If it found none, or you want another, paste there the path of the program, such as
+   `C:\tikzit\tikzit.exe`. The path with quotes of *Copy as path* also works. In the file it is
+   `drawing_program`.
+
+A CeTZ drawing, of Typst, opens in the program you chose or, without one, in what the system uses for
+`.typ` files: the editors of TikZ do not read it.
 
 ## Dictionary
 

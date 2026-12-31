@@ -105,7 +105,7 @@ fn head(
     use super::shell::head_button;
     let p = crate::theme::palette(c);
     let style = super::styles::active(c);
-    let height = if style.terminal_labels() {
+    let height = if style.is_terminal() {
         widgets::row_height(ui)
     } else {
         style.tab_height(c)
@@ -186,7 +186,7 @@ fn row(
         ui.painter().layout_job(job)
     };
     let mut left = rect.left() + 8.;
-    if super::styles::active(c).terminal_labels() {
+    if super::styles::active(c).is_terminal() {
         let name = cut(format!("[{}]", d.severity(s)), color, size.x);
         let at = pos2(left, middle - name.size().y / 2.);
         left += name.size().x + 8.;

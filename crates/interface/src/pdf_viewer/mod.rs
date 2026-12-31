@@ -1182,12 +1182,15 @@ impl PdfView {
         let style = crate::ui::styles::active(c);
         // The graphical interface has the controls on top, at the height of the tabs of
         // the editor; the terminal has a status line below.
-        let has_header = style.has_shell();
-        // The page with the colours it was made with. In Blocks, on aged paper, it becomes a
-        // book: the table around it is its binding.
+        let has_header = !style.is_terminal();
+        // The page with the colours it was made with. Some styles make a book of aged paper:
+        // the table around it is its binding.
         let is_natural = !invert && colors.is_none();
         let is_aged = c.pdf_aged_paper && self.image.is_none();
-        let book = style.blocks() && is_aged && is_natural && c.pdf_canvas_match_theme;
+        let book = style.skin().look().detail.has_binding
+            && is_aged
+            && is_natural
+            && c.pdf_canvas_match_theme;
         self.air = if book {
             9.
         } else if has_header {
@@ -1206,7 +1209,9 @@ impl PdfView {
             area.max.y = (area.max.y - style.tab_height(c)).max(area.min.y);
         }
         if has_strip {
-            area.max.y = (area.max.y - status_height).max(area.min.y);
+            // The line on top is part of the height, as in the panels beside.
+            let height = status_height - ui.visuals().widgets.noninteractive.bg_stroke.width;
+            area.max.y = (area.max.y - height).max(area.min.y);
         }
         let header = if is_on_top {
             bounds.with_max_y(area.min.y)
@@ -1459,7 +1464,11 @@ impl PdfView {
             book && is_desk && !continuous && matches!(self.position.fit, Fit::Width | Fit::Page);
         if bound {
             painter.rect_filled(area, 0., tint);
-            crate::ui::styles::blocks::binding(&painter, area);
+            let brush = crate::ui::styles::graphic::Brush {
+                painter: &painter,
+                p: theme,
+            };
+            style.skin().binding(brush, area);
         } else if is_desk {
             desk(&painter, area, corners, theme);
             if self.image.is_none() {
@@ -1604,6 +1613,10 @@ impl PdfView {
             if background.a() < 255 {
                 painter.add(crate::ui::styles::backdrop::grain(ui.ctx(), strip, c));
             }
+            // The line that the other bars of the row have above them.
+            let line = ui.visuals().widgets.noninteractive.bg_stroke;
+            ui.painter()
+                .hline(strip.x_range(), strip.top() + line.width / 2., line);
             let mut right = strip.right() - 8.;
             if self.document.is_some() {
                 let name = tr(if c.pdf_window { "dock" } else { "window" });
@@ -1688,12 +1701,9 @@ impl PdfView {
             let [nw, ne, sw, se] = cut.map(|is_cut| if is_cut { radius } else { 0 });
             corners = egui::CornerRadius { nw, ne, sw, se };
         }
-        if style.blocks() {
-            let plank = crate::ui::styles::blocks::wood(ui.ctx(), rect, theme.is_dark());
-            painter.add(plank);
-        } else {
-            painter.rect_filled(rect, corners, surface(c, theme.panel));
-        }
+        let fill = surface(c, theme.panel);
+        let skin = style.skin();
+        painter.add(skin.pdf_bar(ui.ctx(), rect, corners, theme, fill));
         let edge = if is_on_top {
             rect.bottom() - 0.5
         } else {

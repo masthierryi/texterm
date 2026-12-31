@@ -13,7 +13,7 @@ use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 /// The width of a control and the height of the line: a main bar has more space.
 fn size(c: &Config) -> egui::Vec2 {
     let style = super::styles::active(c);
-    let mut size = if style.has_shell() {
+    let mut size = if !style.is_terminal() {
         // The bar starts after the border of the window.
         let border = 2. * c.border_width.round();
         let width = style.skin().look().control;
@@ -313,7 +313,7 @@ fn paint_control(
         super::icons::paint(painter, slot, icon, 14., ink.gamma_multiply(opacity));
         return;
     }
-    if symbols && ui_style.has_shell() {
+    if symbols && !ui_style.is_terminal() {
         let slot = Rect::from_center_size(center, vec2(28., 28.));
         let is_close = i == 3;
         let fill = if is_close {

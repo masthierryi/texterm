@@ -178,3 +178,43 @@ fn the_document_is_told_to_the_ai_only_when_allowed() {
         assert_eq!(app.tools.brief.about(Some(&path)), expected);
     }
 }
+
+/// What one wants to write goes to the document in its own language, with its package.
+#[test]
+fn the_writing_helper_inserts_what_was_asked() {
+    for (file, text, query, expected) in [
+        (
+            "a.tex",
+            "\\documentclass{article}\r\n\\begin{document}\r\nAção 🙂\r\n\\end{document}\r\n",
+            "uma equação em cima da outra",
+            "Ação 🙂\r\n\\begin{align}\r\n  a &= b + c \\\\\r\n    &= d\r\n\\end{align}\r\n\\end{document}",
+        ),
+        ("a.typ", "Ação 🙂 ", "fraction", "Ação 🙂 $frac(a, b)$"),
+        ("a.md", "Ação 🙂", "footnote", "Ação 🙂^[Note]"),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(file);
+        fs::write(&path, text).unwrap();
+        let (ctx, mut app) = bare_app(Config::default());
+        app.home = None;
+        assert!(app.open_project_file(path));
+        let at = text.chars().take_while(|c| *c != '🙂').count() + 1;
+        app.buffers[0].move_to(if file == "a.typ" { at + 1 } else { at }, false);
+        app.action(Action::Tool(Tool::Helper), &ctx);
+        let size = vec2(1100., 760.);
+        draw(&ctx, &mut app, size, vec![]);
+        draw(&ctx, &mut app, size, vec![Event::Text(query.into())]);
+        let enter = Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        draw(&ctx, &mut app, size, vec![enter]);
+        let now = app.active().rope().to_string();
+        assert!(now.contains(expected), "{now}");
+        assert_eq!(now.contains("\\usepackage{amsmath}"), file == "a.tex");
+        assert!(app.tools.panel.is_none());
+    }
+}

@@ -18,7 +18,10 @@ use super::{
 #[cfg(any(test, feature = "testing"))]
 fn test_data() -> PathBuf {
     static DIR: std::sync::LazyLock<PathBuf> = std::sync::LazyLock::new(|| {
-        std::env::temp_dir().join(format!("texterm-tests-{}", std::process::id()))
+        let own = std::env::temp_dir().join(format!("texterm-tests-{}", std::process::id()));
+        // The system gives the number of a finished process to another one.
+        let _ = std::fs::remove_dir_all(&own);
+        own
     });
     DIR.clone()
 }

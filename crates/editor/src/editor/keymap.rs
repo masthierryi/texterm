@@ -29,6 +29,8 @@ pub enum Tool {
     Equation,
     Table,
     References,
+    /// How to write what one wants, by the intention.
+    Helper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,6 +129,8 @@ pub enum Action {
     MenuMode(&'static str),
     SmartIndent,
     CloseBuffer,
+    /// `:wq`.
+    SaveAndClose,
     BackToTex,
     CycleBuffer(bool),
     Status(Option<bool>),
@@ -170,6 +174,7 @@ pub const COMMANDS: &[Action] = &[
     Action::Tool(Tool::Equation),
     Action::Tool(Tool::Table),
     Action::Tool(Tool::References),
+    Action::Tool(Tool::Helper),
     Action::Find,
     Action::Replace,
     Action::FindNext(false),
@@ -248,6 +253,7 @@ impl Action {
             Self::Tool(Tool::Equation) => "Equation...",
             Self::Tool(Tool::Table) => "Table...",
             Self::Tool(Tool::References) => "Reference...",
+            Self::Tool(Tool::Helper) => "Writing helper...",
             Self::NewProject => "New project...",
             Self::Ai => &strings.ai_assistant,
             Self::Git => &strings.git_title,
@@ -312,8 +318,8 @@ impl Action {
             Self::DrawOutside => "Edit drawing in another program",
             Self::Suggest => "Suggest a change...",
             Self::Suggestions => "Suggestions...",
-            Self::ImportDocument => "Import document...",
-            Self::ExportDocument => "Export document...",
+            Self::ImportDocument => "Import (Word, LibreOffice, HTML, EPUB and others)...",
+            Self::ExportDocument => "Export (Word, LibreOffice, HTML, EPUB and others)...",
             Self::Problems => &strings.problems,
             Self::SpellCheck => "Spell check",
             Self::GrammarCheck => "Grammar check",
@@ -350,7 +356,7 @@ impl Action {
                     &strings.next_buffer
                 }
             }
-            Self::CloseBuffer | Self::BackToTex => &strings.back_to_document,
+            Self::CloseBuffer | Self::SaveAndClose | Self::BackToTex => &strings.back_to_document,
             Self::Status(_) => &strings.status,
             Self::Relative(_) => &strings.relative,
             Self::ForceQuit | Self::Quit => &strings.quit,
@@ -413,11 +419,7 @@ impl Action {
             Self::TextColor | Self::Extract | Self::DrawOutside => {
                 matches!(format, Format::Latex | Format::Typst)
             }
-            Self::Bold
-            | Self::Italic
-            | Self::Comment
-            | Self::PasteImage
-            | Self::Tool(Tool::Symbols | Tool::Equation | Tool::Table | Tool::References) => {
+            Self::Bold | Self::Italic | Self::Comment | Self::PasteImage | Self::Tool(_) => {
                 format != Format::Plain
             }
             _ => true,
@@ -1542,4 +1544,21 @@ fn color_tabstops_survive_adjacent_text() {
         assert_eq!(b.rope().to_string(), expected);
         assert_eq!(b.rope().slice(b.selected()), "red");
     }
+}
+
+/// `docs/en/commands.md` has a line for each command, and the Portuguese page the same lines.
+#[test]
+fn every_command_is_documented() {
+    let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs");
+    let page = |name: &str| std::fs::read_to_string(format!("{docs}/{name}/commands.md")).unwrap();
+    let (english, portuguese) = (page("en"), page("pt"));
+    let strings = Strings::default();
+    let missing: Vec<_> = COMMANDS
+        .iter()
+        .map(|action| action.label(&strings))
+        .filter(|label| !english.contains(&format!("\n| **{label}** |")))
+        .collect();
+    assert!(missing.is_empty(), "{missing:?}");
+    let lines = |page: &str| page.lines().filter(|line| line.starts_with("| **")).count();
+    assert_eq!(lines(&english), lines(&portuguese));
 }

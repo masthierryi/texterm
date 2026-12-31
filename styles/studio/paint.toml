@@ -1,0 +1,112 @@
+[window]
+rest = [
+  { fill = "given" },
+  { image = "assets/grid.svg", tile = [40, 40], over = "window", tint = { dark = { color = "accent", alpha = 0.16 }, light = { color = "accent", alpha = 0.2 } } },
+]
+[window_shadow]
+rest = [{ shadow = { color = "black", alpha = 0.431 }, offset = [0, 6], blur = 40 }]
+[menu_shadow]
+rest = [{ shadow = { color = "black", alpha = 0.431 }, offset = [0, 6], blur = 24 }]
+
+# A ruler: ten points to a mark.
+[top_bar]
+rest = [
+  { image = "assets/ruler.svg", tile = [100, 0], size = ["full", 10], at = "bottom", tint = "ruler" },
+  { border = "ruler", sides = ["bottom"] },
+]
+[left_bar]
+rest = [{ border = "border", sides = ["right"] }]
+[status_bar]
+ink = { on = "accent" }
+rest = [{ fill = "accent" }]
+[head]
+rest = [
+  { fill = { color = "accent", alpha = 0.1 } },
+  { border = "border", sides = ["bottom"] },
+  { fill = "accent", size = [3, "full"], at = "left" },
+]
+[modal_head]
+rest = []
+
+# Crop marks, in the space around the pane.
+[pane]
+rest = [{ border = "accent", marks = 10, inset = -3.5 }]
+
+[button]
+rest = [{ fill = "bg", cut = 8 }, { border = "strong", cut = 8 }]
+hover = [{ fill = "bg", cut = 8 }, { fill = "veil", cut = 8 }, { border = "accent", cut = 8 }]
+on = [{ fill = { color = "accent", alpha = 0.25 }, cut = 8 }, { border = "accent", cut = 8 }]
+[primary]
+rest = [{ fill = "accent", cut = 8 }, { border = "accent", cut = 8 }]
+hover = [{ fill = "hot", cut = 8 }, { border = "hot", cut = 8 }]
+[tool]
+rest = []
+hover = [{ fill = "veil" }, { border = { color = "accent", alpha = 0.36 } }]
+on = [{ fill = "light" }, { border = { color = "accent", alpha = 0.72 } }]
+[side_tool]
+rest = []
+hover = [{ fill = "veil" }, { border = { color = "accent", alpha = 0.36 } }]
+on = [
+  { fill = "light" },
+  { border = { color = "accent", alpha = 0.72 } },
+  { fill = "accent", size = [4, "full"], at = "left", offset = [-6, 0] },
+]
+[name]
+rest = []
+hover = [{ fill = "veil" }, { border = { color = "accent", alpha = 0.36 } }]
+on = [{ fill = "light" }, { border = { color = "accent", alpha = 0.72 } }]
+[nav]
+rest = []
+hover = [{ fill = "veil" }, { border = { color = "accent", alpha = 0.36 } }]
+on = [
+  { fill = { color = "accent", alpha = 0.26 }, inset = [-6, 0] },
+  { fill = "accent", inset = [-6, 0], size = [3, "full"], at = "left" },
+]
+
+[field]
+base = [{ fill = "bg" }]
+rest = [{ border = "strong" }]
+hover = [{ border = "accent" }]
+[track]
+rest = [{ fill = "bg" }, { border = "strong" }]
+[knob]
+rest = [{ fill = "light" }, { fill = "accent", size = ["full", 3], at = "bottom" }]
+[switch]
+rest = [{ fill = "bg" }, { border = "muted" }]
+on = [{ fill = { color = "accent", alpha = 0.3 } }, { border = "accent" }]
+[switch_knob]
+rest = [{ fill = "soft" }]
+on = [{ fill = "accent" }]
+
+[row]
+rest = []
+hover = [{ fill = { color = "accent", alpha = 0.26 } }, { fill = "accent", size = [3, "full"], at = "left" }]
+[tree_row]
+rest = [{ fill = { color = "accent", alpha = 0.26 } }, { fill = "accent", size = [3, "full"], at = "left" }]
+[finder_row]
+rest = [{ fill = { color = "fg", alpha = 0.12 }, radius = 6 }]
+[dropdown]
+rest = []
+
+[tabs]
+rest = [{ border = "border", sides = ["bottom"] }]
+[tab]
+rest = [{ border = "border", sides = ["right"] }]
+hover = [{ fill = { color = "accent", alpha = 0.1 } }, { border = "border", sides = ["right"] }]
+on = [
+  { fill = { color = "accent", alpha = 0.2 } },
+  { border = "border", sides = ["right"] },
+  { fill = "accent", size = ["full", 3], at = "top" },
+]
+
+[window_button]
+rest = []
+hover = [{ fill = { color = "accent", alpha = 0.3 } }]
+[close_button]
+ink = "soft"
+hover_ink = "white"
+rest = []
+hover = [{ fill = "error" }]
+
+[settings_rail]
+rest = [{ fill = "frame" }]

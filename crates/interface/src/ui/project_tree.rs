@@ -459,8 +459,7 @@ impl Tree {
         let name = root.file_name().unwrap_or(root.as_os_str());
         let name = name.to_string_lossy().into_owned();
         let look = c.clone();
-        // Blocks keeps the tools under the plank with the name.
-        let blocks = super::styles::active(c).blocks();
+        let detail = super::styles::active(c).skin().look().detail;
         let mut tools = |ui: &mut Ui, c: &mut crate::config::Config| {
             let filter = title_button(ui, &look, "filter", tr("Project tree filters"), false);
             self.filters(&filter, c);
@@ -483,11 +482,11 @@ impl Tree {
             if title_button(ui, &look, "hide", &s.close, false).clicked() {
                 c.show_project_tree = false;
             }
-            if !blocks {
+            if !detail.are_tree_tools_below {
                 tools(ui, c);
             }
         });
-        if blocks {
+        if detail.are_tree_tools_below {
             ui.horizontal(|ui| {
                 ui.add_space(5.);
                 ui.spacing_mut().item_spacing.x = 4.;
@@ -513,27 +512,28 @@ impl Tree {
             .resizable(false)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                use super::widgets::word;
+                use super::status_bar::symbol;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 0.;
                     for (op, name, label) in [
-                        (Operation::File, "+file", &s.new_file),
-                        (Operation::Folder, "+folder", &s.new_folder),
+                        (Operation::File, "[+]", &s.new_file),
+                        (Operation::Folder, "[/]", &s.new_folder),
                     ] {
                         let enabled = !(self.offline || self.hosting && op == Operation::Folder);
                         let button = ui
-                            .add_enabled_ui(enabled, |ui| word(ui, c, tr(name), colors.soft))
+                            .add_enabled_ui(enabled, |ui| symbol(ui, c, name, label, colors.soft))
                             .inner;
                         if button.on_hover_text(label).clicked() {
                             self.begin(op, root, String::new());
                         }
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let button = word(ui, c, tr("filter"), colors.soft)
-                            .on_hover_text(tr("Project tree filters"));
+                        let name = tr("Project tree filters");
+                        let button = symbol(ui, c, "[~]", name, colors.soft).on_hover_text(name);
                         self.filters(&button, c);
-                        let reveal = word(ui, c, tr("reveal"), colors.soft);
-                        if reveal.on_hover_text(&s.reveal_file).clicked() {
+                        let name = &s.reveal_file;
+                        let reveal = symbol(ui, c, "[>]", name, colors.soft);
+                        if reveal.on_hover_text(name).clicked() {
                             *request = Some(Request::Reveal(self.reveal_target(p, root)));
                         }
                     });
@@ -552,7 +552,7 @@ impl Tree {
     ) -> Option<Request> {
         let mut request = None;
         let Some(root) = &p.project_root else {
-            if !super::styles::active(c).has_shell() {
+            if super::styles::active(c).is_terminal() {
                 let button = super::widgets::tool_text(ui, c, &s.folder);
                 return button.clicked().then_some(Request::Folder);
             }
@@ -596,8 +596,8 @@ impl Tree {
             self.edit = None;
         }
         let colors = crate::theme::palette(c);
-        let has_shell = super::styles::active(c).has_shell();
-        let header = if has_shell {
+        let has_icons = !super::styles::active(c).is_terminal();
+        let header = if has_icons {
             self.title(ui, s, p, root, c, &mut request)
         } else {
             let name = root.file_name().unwrap_or(root.as_os_str());
@@ -624,12 +624,12 @@ impl Tree {
             }
             self.actions(ui, s, root, true, true, false, &mut request);
         });
-        if !has_shell {
+        if !has_icons {
             self.tool_row(ui, s, p, root, c, &mut request);
         }
         let icons = super::file_icons::resolve(c);
         let style = super::styles::active(c);
-        let (is_code, is_stone) = (style.code(), style.blocks());
+        let detail = style.skin().look().detail;
         let tucked = if self.show_hidden {
             self.tucked.update(root, &self.expanded);
             std::mem::take(&mut self.tucked)
@@ -639,13 +639,13 @@ impl Tree {
         // The bars stay at the edges of the panel, and not below the last file.
         let scroll = egui::ScrollArea::both().auto_shrink(false);
         let view = ui.available_rect_before_wrap();
-        if is_stone {
-            // The names are read over a dark glass, not over the wall.
-            let glass = colors.bg.gamma_multiply(0.75);
+        if detail.tree_veil > 0. {
+            // The names are read over the colour of the theme, not over a drawing.
+            let glass = colors.bg.gamma_multiply(detail.tree_veil);
             ui.painter().rect_filled(view.shrink(3.), 0., glass);
         }
         scroll.show(ui, |ui| {
-            if is_code || is_stone {
+            if detail.is_tree_tight {
                 ui.spacing_mut().item_spacing.y = 0.;
             }
             let mut hidden: Option<&Path> = None;
@@ -700,9 +700,9 @@ impl Tree {
                 let depth = parent.strip_prefix(root).unwrap().components().count();
                 let mut name = path.strip_prefix(parent).unwrap().to_string_lossy();
                 // In the terminal the arrow and the slash already say that it is a folder, and
-                // in Code the arrow is enough.
+                // in some styles the arrow is enough.
                 let is_word = matches!(icons, super::styles::IconStyle::Ascii);
-                let is_bare = dir && (is_word || is_code);
+                let is_bare = dir && (is_word || detail.are_folders_bare);
                 if dir && is_word {
                     name += "/";
                 }
@@ -713,7 +713,7 @@ impl Tree {
                     0.
                 };
                 let kind = super::file_icons::kind(path, dir, expanded, build);
-                let indent = depth as f32 * 13. + if has_shell { 6. } else { 0. };
+                let indent = depth as f32 * 13. + if has_icons { 6. } else { 0. };
                 let font = egui::TextStyle::Body.resolve(ui.style());
                 let text = ui
                     .painter()
@@ -762,7 +762,7 @@ impl Tree {
                         .line_segment([pin, pin + egui::vec2(0., 7.)], (1.5, colors.accent));
                 } else if p.main_tex.as_ref() == Some(path) {
                     let badge = pos + corner;
-                    let ground = if has_shell { colors.panel } else { colors.bg };
+                    let ground = if has_icons { colors.panel } else { colors.bg };
                     ui.painter().circle_filled(badge, 4.5, ground);
                     ui.painter().text(
                         badge,
@@ -784,7 +784,7 @@ impl Tree {
                         'A' | '?' => colors.environment,
                         _ => colors.accent,
                     };
-                    let tag = if super::styles::active(c).terminal_labels() {
+                    let tag = if super::styles::active(c).is_terminal() {
                         if code == '•' {
                             "[*]".into()
                         } else {
@@ -794,14 +794,14 @@ impl Tree {
                         code.to_string()
                     };
                     // At the right edge of the panel, over the names that reach there.
-                    let font = match is_stone {
+                    let font = match detail.is_tree_mark_plain {
                         true => super::fonts::medium(ui.ctx(), c.ui_font_size),
                         false => egui::FontId::monospace(c.ui_font_size),
                     };
                     let tag = ui.painter().layout_no_wrap(tag, font, color);
                     let right = rect.right().min(view.right()) - 8.;
                     let corner = egui::pos2(right - tag.size().x, pos.y - tag.size().y / 2.);
-                    let ground = if has_shell { colors.panel } else { colors.bg };
+                    let ground = if has_icons { colors.panel } else { colors.bg };
                     let place =
                         egui::Rect::from_min_size(corner, tag.size()).expand2([4., 0.].into());
                     ui.painter().rect_filled(place, 2., ground);

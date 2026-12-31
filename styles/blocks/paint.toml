@@ -1,0 +1,473 @@
+# What fills each piece. A block is dark ink, its color and two edges in the light and two in
+# the shade; a sunken one has them the other way round.
+# A translucent window has glass where the picture of the room would be.
+[window]
+rest = [
+  { fill = "given" },
+  { image = "assets/glass.svg", tile = [64, 64], over = "window", tint = { color = "white", alpha = 0.588 }, when = "clear" },
+]
+
+# A wall with beams, over the ground.
+[scene]
+rest = [
+  { image = "assets/room.png", part = [211, 1, 218, 270], tile = [0, 268], mirror = true, inset = [0, 0, 0, 70] },
+  { fill = { dark = { color = "plain", alpha = 0.22 }, light = { color = "plain", alpha = 0.84 } }, inset = [0, 0, 0, 70] },
+  { image = "assets/room.png", part = [211, 274, 367, 42], tile = [370, 44], mirror = true, size = ["full", 44], at = "top" },
+  { image = "assets/room.png", part = [211, 319, 420, 77], tile = [440, 0], mirror = true, size = ["full", 70], at = "bottom" },
+  { fill = "ink", size = ["full", 3], at = "top", offset = [0, 42.5] },
+  { fill = "ink", size = ["full", 3], at = "bottom", offset = [0, -68.5] },
+]
+
+[window_shadow]
+rest = [
+  { shadow = "night", offset = [3, 4], spread = 1 },
+]
+
+[menu_shadow]
+rest = [
+  { shadow = "night", offset = [3, 4], spread = 1 },
+]
+
+[top_bar]
+rest = [
+  { image = "assets/room.png", part = [211, 274, 367, 42], tile = [370, 44], mirror = true },
+]
+
+[left_bar]
+rest = []
+
+[status_bar]
+ink = "fg"
+rest = []
+
+# A plank for each title.
+[head]
+rest = [
+  { image = "assets/room.png", part = [211, 274, 367, 42] },
+  { fill = "day", radius = 0 },
+  { border = "iron", width = 2 },
+]
+
+[modal_head]
+rest = [
+  { image = "assets/room.png", part = [211, 274, 367, 42] },
+  { fill = "day", radius = 0 },
+]
+
+[pdf_bar]
+rest = [
+  { image = "assets/room.png", part = [211, 274, 367, 42] },
+  { fill = "day", radius = 0 },
+]
+
+# The tool windows are of stone, under a veil of the theme.
+[panel]
+rest = [
+  { image = "assets/room.png", part = [211, 1, 218, 270], tile = [0, 268], mirror = true, tint = { color = "white", clear = true } },
+  { fill = { dark = { color = "given", alpha = 0.22 }, light = { color = "given", alpha = 0.84 } } },
+]
+
+# Iron, with a rivet in each corner.
+[pane]
+rest = [
+  { border = "ink", inset = -2, radius = 0 },
+  { border = "iron", width = 3, side = "middle", radius = 0 },
+  { border = "ink", inset = 2, radius = 0 },
+  { fill = "silver", size = ["full", 1], at = "top", offset = [0, -1.5], radius = 0 },
+  { fill = "silver", size = [1, "full"], at = "left", offset = [-1.5, 0], radius = 0 },
+  { fill = "iron", size = [6, 6], at = "top left", offset = [-3, -3], radius = 0 },
+  { fill = "silver", size = [4, 4], at = "top left", offset = [-2, -2], radius = 0 },
+  { fill = "ink", size = [2, 2], at = "top left", offset = [-1, -1], radius = 0 },
+  { fill = "iron", size = [6, 6], at = "top right", offset = [3, -3], radius = 0 },
+  { fill = "silver", size = [4, 4], at = "top right", offset = [2, -2], radius = 0 },
+  { fill = "ink", size = [2, 2], at = "top right", offset = [1, -1], radius = 0 },
+  { fill = "iron", size = [6, 6], at = "bottom left", offset = [-3, 3], radius = 0 },
+  { fill = "silver", size = [4, 4], at = "bottom left", offset = [-2, 2], radius = 0 },
+  { fill = "ink", size = [2, 2], at = "bottom left", offset = [-1, 1], radius = 0 },
+  { fill = "iron", size = [6, 6], at = "bottom right", offset = [3, 3], radius = 0 },
+  { fill = "silver", size = [4, 4], at = "bottom right", offset = [2, 2], radius = 0 },
+  { fill = "ink", size = [2, 2], at = "bottom right", offset = [1, 1], radius = 0 },
+]
+
+[button]
+ink = "fg"
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "stone", inset = 1, radius = 0 },
+  { border = "stone_light", shade = "stone_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "stone_hover", inset = 1, radius = 0 },
+  { border = "stone_hover_light", shade = "stone_hover_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "pressed", inset = 1, radius = 0 },
+  { border = "pressed_shade", shade = "pressed_light", width = 2, inset = 1 },
+]
+
+[primary]
+ink = "white"
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_light", shade = "green_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "green_hover", inset = 1, radius = 0 },
+  { border = "green_hover_light", shade = "green_hover_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_shade", shade = "green_light", width = 2, inset = 1 },
+]
+
+[tool]
+ink = "white"
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "coal", inset = 1, radius = 0 },
+  { border = "coal_light", shade = "coal_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "ash", inset = 1, radius = 0 },
+  { border = "ash_light", shade = "ash_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_light", shade = "green_shade", width = 2, inset = 1 },
+]
+
+[side_tool]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "coal", inset = 1, radius = 0 },
+  { border = "coal_light", shade = "coal_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "ash", inset = 1, radius = 0 },
+  { border = "ash_light", shade = "ash_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_light", shade = "green_shade", width = 2, inset = 1 },
+]
+
+[name]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "plain", inset = 1, radius = 0 },
+  { border = "plain_light", shade = "plain_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "high", inset = 1, radius = 0 },
+  { border = "high_light", shade = "high_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "high", inset = 1, radius = 0 },
+  { border = "high_light", shade = "high_shade", width = 2, inset = 1 },
+]
+
+[nav]
+ink = "ink"
+on_ink = "white"
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_light", shade = "silver_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "cloud", inset = 1, radius = 0 },
+  { border = "cloud_light", shade = "cloud_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_light", shade = "green_shade", width = 2, inset = 1 },
+]
+
+[field]
+ink = "soft"
+base = []
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "low", inset = 1, radius = 0 },
+  { border = "low_shade", shade = "low_light", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "high", inset = 1, radius = 0 },
+  { border = "high_shade", shade = "high_light", width = 2, inset = 1 },
+]
+
+[track]
+ink = "soft"
+hover_ink = "fg"
+on_ink = "white"
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "groove", inset = 1, radius = 0 },
+  { border = "groove_shade", shade = "groove_light", width = 2, inset = 1 },
+]
+
+[knob]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_light", shade = "green_shade", width = 2, inset = 1 },
+]
+
+[switch]
+rest = [
+  { fill = "ink", inset = [0, 1, 0, 1], radius = 0 },
+  { fill = "iron", inset = [1, 2, 1, 2], radius = 0 },
+  { border = "iron_shade", shade = "iron_light", width = 2, inset = [1, 2, 1, 2] },
+]
+on = [
+  { fill = "ink", inset = [0, 1, 0, 1], radius = 0 },
+  { fill = "green", inset = [1, 2, 1, 2], radius = 0 },
+  { border = "green_shade", shade = "green_light", width = 2, inset = [1, 2, 1, 2] },
+]
+
+[switch_knob]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_light", shade = "silver_shade", width = 2, inset = 1 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "lime", inset = 1, radius = 0 },
+  { border = "lime_light", shade = "lime_shade", width = 2, inset = 1 },
+]
+
+[slider]
+rest = [
+  { fill = "ink", size = ["full", 8], radius = 0 },
+  { fill = "iron", inset = [1, 0], size = ["full", 6], radius = 0 },
+  { border = "iron_shade", shade = "iron_light", width = 2, inset = [1, 0], size = ["full", 6] },
+]
+
+[slider_full]
+rest = [
+  { fill = "green", inset = [2, 0, 0, 0], size = ["full", 4], radius = 0 },
+]
+
+[slider_knob]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_light", shade = "silver_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "snow", inset = 1, radius = 0 },
+  { border = "snow_light", shade = "snow_shade", width = 2, inset = 1 },
+]
+
+# Every row of a menu is a piece of stone.
+[row]
+ink = "white"
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "iron", inset = 1, radius = 0 },
+  { border = "iron_light", shade = "iron_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "green", inset = 1, radius = 0 },
+  { border = "green_light", shade = "green_shade", width = 2, inset = 1 },
+]
+
+[tree_row]
+rest = [
+  { fill = "ink", inset = [6, 0, 6, 0], radius = 0 },
+  { fill = "chosen", inset = [7, 1, 7, 1], radius = 0 },
+  { border = "chosen_light", shade = "chosen_shade", width = 2, inset = [7, 1, 7, 1] },
+]
+
+[finder_row]
+rest = [
+  { border = "white", width = 2, radius = 0 },
+]
+
+[divider]
+rest = [
+  { fill = "iron", size = ["full", 1], radius = 0 },
+  { fill = "white", size = ["full", 1], offset = [0, 1], radius = 0 },
+]
+
+[dropdown]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "iron", inset = 1, radius = 0 },
+  { border = "iron_light", shade = "iron_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "iron", inset = 1, radius = 0 },
+  { border = "iron_light", shade = "iron_shade", width = 2, inset = 1 },
+  { border = "green", width = 2, radius = 0 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "iron", inset = 1, radius = 0 },
+  { border = "iron_shade", shade = "iron_light", width = 2, inset = 1 },
+]
+
+# The same, in the menus and in the settings.
+[own_dropdown]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_light", shade = "silver_shade", width = 2, inset = 1 },
+]
+hover = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_light", shade = "silver_shade", width = 2, inset = 1 },
+  { border = "green", width = 2, radius = 0 },
+]
+on = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_shade", shade = "silver_light", width = 2, inset = 1 },
+]
+
+[settings]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "silver", inset = 1, radius = 0 },
+  { border = "silver_light", shade = "silver_shade", width = 2, inset = 1 },
+]
+
+[settings_rail]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "rail", inset = 1, radius = 0 },
+  { border = "rail_shade", shade = "rail_light", width = 2, inset = 1 },
+]
+
+[settings_page]
+rest = [
+  { fill = "ink", radius = 0 },
+  { fill = "page", inset = 1, radius = 0 },
+  { border = "page_shade", shade = "page_light", width = 2, inset = 1 },
+]
+
+[tabs]
+rest = [
+  { image = "assets/room.png", part = [211, 274, 367, 42] },
+  { fill = "day", radius = 0 },
+]
+
+# A plank, and the open one is lit from above.
+[tab]
+rest = [
+  { image = "assets/room.png", part = [211, 274, 367, 42], inset = [1, 5] },
+  { fill = "day", inset = [1, 5], radius = 0 },
+  { fill = { color = "black", alpha = 0.188 }, inset = [1, 5], radius = 0 },
+  { border = "ink", inset = [1, 5], radius = 0 },
+  { fill = { color = "white", alpha = 0.176 }, inset = [2, 6], size = ["full", 2], at = "top", radius = 0 },
+]
+hover = [
+  { image = "assets/room.png", part = [211, 274, 367, 42], inset = [1, 5] },
+  { fill = "day", inset = [1, 5], radius = 0 },
+  { fill = { color = "white", alpha = 0.102 }, inset = [1, 5], radius = 0 },
+  { border = "ink", inset = [1, 5], radius = 0 },
+  { fill = { color = "white", alpha = 0.176 }, inset = [2, 6], size = ["full", 2], at = "top", radius = 0 },
+]
+on = [
+  { image = "assets/room.png", part = [211, 274, 367, 42], inset = [1, 5] },
+  { fill = "day", inset = [1, 5], radius = 0 },
+  { fill = { color = "white", alpha = 0.102 }, inset = [1, 5], radius = 0 },
+  { border = "ink", inset = [1, 5], radius = 0 },
+  { fill = "fg", inset = [2, 6], size = ["full", 2], at = "top", radius = 0 },
+]
+
+[window_button]
+ink = "fg"
+hover_ink = "fg"
+rest = [
+  { fill = "ink", radius = 0, size = [30, 30] },
+  { fill = "stone", radius = 0, size = [28, 28] },
+  { border = "stone_light", shade = "stone_shade", width = 2, size = [28, 28] },
+]
+hover = [
+  { fill = "ink", radius = 0, size = [30, 30] },
+  { fill = "slot", radius = 0, size = [28, 28] },
+  { border = "slot_light", shade = "slot_shade", width = 2, size = [28, 28] },
+]
+
+[close_button]
+ink = "fg"
+hover_ink = "fg"
+rest = [
+  { fill = "ink", radius = 0, size = [30, 30] },
+  { fill = "stone", radius = 0, size = [28, 28] },
+  { border = "stone_light", shade = "stone_shade", width = 2, size = [28, 28] },
+]
+hover = [
+  { fill = "ink", radius = 0, size = [30, 30] },
+  { fill = "alarm", radius = 0, size = [28, 28] },
+  { border = "alarm_light", shade = "alarm_shade", width = 2, size = [28, 28] },
+]
+
+# Under the tools at the bottom, and what is seen beside the panes.
+[floor]
+rest = [
+  { image = "assets/room.png", part = [211, 319, 420, 77], tile = [440, 0], mirror = true, tint = "given" },
+]
+
+[plain_floor]
+rest = [
+  { fill = { color = "iron", clear = true } },
+]
+
+[west]
+rest = [
+  { image = "assets/room.png", part = [1, 1, 112, 563] },
+]
+
+[east]
+rest = [
+  { image = "assets/room.png", part = [116, 1, 92, 585] },
+]
+
+# The binding of a book around a page of aged paper.
+[binding]
+rest = [
+  { border = "#673F28", width = 6, radius = 0 },
+  { border = "#B48C5D", inset = 6, radius = 0 },
+  { fill = "#845B34", size = [9.5, 9.5], at = "top left", radius = 0 },
+  { fill = "#DAAA59", size = [5.5, 5.5], at = "top left", offset = [2, 2], radius = 0 },
+  { fill = "#845B34", size = [9.5, 9.5], at = "top right", radius = 0 },
+  { fill = "#DAAA59", size = [5.5, 5.5], at = "top right", offset = [-2, 2], radius = 0 },
+  { fill = "#845B34", size = [9.5, 9.5], at = "bottom left", radius = 0 },
+  { fill = "#DAAA59", size = [5.5, 5.5], at = "bottom left", offset = [2, -2], radius = 0 },
+  { fill = "#845B34", size = [9.5, 9.5], at = "bottom right", radius = 0 },
+  { fill = "#DAAA59", size = [5.5, 5.5], at = "bottom right", offset = [-2, -2], radius = 0 },
+]
+
+# A heart has two halves, and each error takes one; the warnings take the food. A level is a
+# hundred lines. The piece is 362 wide, and is drawn in the size of its place.
+[gauges]
+rest = [
+  { meter = "errors", images = ["assets/heart0.svg", "assets/heart1.svg", "assets/heart2.svg"], count = 10, size = [160, 16], at = "top left", offset = [0, 1] },
+  { meter = "warnings", images = ["assets/food0.svg", "assets/food1.svg", "assets/food2.svg"], count = 10, size = [160, 16], at = "top left", offset = [202, 1], reverse = true },
+  { fill = "ink", size = [362, 10], at = "top left", offset = [0, 20], radius = 0 },
+  { progress = "project_lines", of = 100, segments = 18, gap = 2, tint = "green", rest = "#2A3A24", size = [358, 6], at = "top left", offset = [2, 22], radius = 0 },
+  { progress = "project_lines", of = 100, segments = 18, gap = 2, tint = "#A6E746", size = [358, 3], at = "top left", offset = [2, 22], radius = 0 },
+  { number = "project_lines", of = 100, points = 16, tint = "black", size = [42, 17], at = "top left", offset = [161.5, 2.5] },
+  { number = "project_lines", of = 100, points = 16, tint = "#B6F156", size = [42, 17], at = "top left", offset = [160, 1] },
+]

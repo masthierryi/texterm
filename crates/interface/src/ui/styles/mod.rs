@@ -3,7 +3,7 @@
 //!
 //! The idea: `UiStyle` is the list of what is painted, and there are two painters, the
 //! one of the terminal (`tui.rs`) and the graphical one (`graphic.rs`, which draws the
-//! other styles from a table). `Style` is a painter with a name, and a
+//! other styles from a package). `Style` is a painter with a name, and a
 //! `styles/<name>.toml` file of the user is just one more `Style` on top of them.
 //!
 //! In: the settings; `active(c)` gives back the style, `apply` puts colors and font in
@@ -11,7 +11,11 @@
 use crate::{
     config::{Config, TabSizing},
     i18n::{Strings, tr},
-    theme::Palette,
+    theme::{MOVED, Palette},
+    ui::{
+        fonts,
+        icons::{Pack, Set},
+    },
 };
 use egui::{Color32, Painter, Rect, Response, StrokeKind, Ui};
 use serde::{Deserialize, Serialize};
@@ -22,21 +26,20 @@ use std::{
 };
 
 pub mod backdrop;
-pub mod blocks;
-mod code;
-mod doll;
 pub mod graphic;
-pub mod materials;
-mod orchard;
-mod studio;
+pub mod package;
 pub mod tui;
 
-pub use graphic::{Graphic, SKINS, Skin, look};
+pub use graphic::{Graphic, Look, Menu};
+use package::{CODE, Package};
 pub use tui::Tui;
 
 pub const TUI: &str = "tui";
+/// What an old file of a style is based on when it does not say.
 pub const MODERN: &str = "modern_gui";
 pub const SKINNED: &str = "skinned";
+/// Where the packages of the project are.
+const PACKAGES: &str = "https://github.com/masthierryi/texterm/tree/main/styles";
 /// The kind of control the settings use to show an option of a style.
 #[derive(Clone, Copy, Debug)]
 pub enum ParamKind {
@@ -88,7 +91,7 @@ pub const TUI_SCHEMA: &[StyleParamSpec] = &[
     toggle("padding_border"),
 ];
 
-pub const MODERN_SCHEMA: &[StyleParamSpec] = &[
+pub const GRAPHIC_SCHEMA: &[StyleParamSpec] = &[
     toggle("style_decorations"),
     slider("corner_radius", 0., 16., true),
     toggle("pin_window_controls"),
@@ -274,7 +277,7 @@ pub struct RowLook {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconStyle {
     /// Drawings of one of the sets of `ui/icons.rs`.
-    Drawn(crate::ui::icons::Set),
+    Drawn(Set),
     /// Short terminal labels (`tex`, `bib`, `[+]`).
     Ascii,
     /// A Unicode character.
@@ -296,21 +299,17 @@ pub struct PaneFrame {
 
 pub trait UiStyle: Send + Sync {
     /// How the pieces around the panes are painted. The terminal has none of them.
-    fn skin(&self) -> &'static dyn Skin {
-        SKINS[0]
+    fn skin(&self) -> &'static Package {
+        Package::tui()
     }
-    /// Blocks and Code also arrange the window in another way.
-    fn blocks(&self) -> bool {
-        std::ptr::eq(self.skin().look(), &blocks::LOOK)
-    }
-    fn code(&self) -> bool {
-        std::ptr::eq(self.skin().look(), &code::LOOK)
+    /// The interface of a terminal: words instead of icons (`NORMAL`, `[COMPILE]`, `12:4`)
+    /// and a menu and lines of text, instead of the bars around the panes.
+    fn is_terminal(&self) -> bool {
+        false
     }
     /// The themes made for the style, dark and light, and whether it opens with the
     /// light one.
-    fn themes(&self) -> ([&'static str; 2], bool) {
-        (graphic::MODERN_LOOK.themes, false)
-    }
+    fn themes(&self) -> ([&'static str; 2], bool);
     /// The options the settings show and `styles/<id>.toml` keeps.
     fn schema(&self) -> &'static [StyleParamSpec];
     /// The values applied on activation: the factory ones of the list and the fixed ones
@@ -399,14 +398,8 @@ pub trait UiStyle: Send + Sync {
     /// The font of the interface when nobody chose one: the name of a family and the
     /// built-in one that replaces it.
     fn default_ui_font(&self) -> (&'static str, egui::FontFamily);
-    /// The vocabulary of a terminal in the names: `NORMAL`, `[COMPILE]`, `12:4`.
-    fn terminal_labels(&self) -> bool;
     fn symbol(&self, gui: &'static str, terminal: &'static str) -> &'static str {
-        if self.terminal_labels() {
-            terminal
-        } else {
-            gui
-        }
+        if self.is_terminal() { terminal } else { gui }
     }
     /// Fills the strip behind the tabs (`behind`) and draws the edges; `active` is the
     /// rectangle of the open tab, if one is in sight.
@@ -449,11 +442,6 @@ pub trait UiStyle: Send + Sync {
         folder: Option<bool>,
         highlighted: bool,
     ) -> f32;
-    /// A main bar, bars with the buttons of the tool windows and a status line around the
-    /// panels, instead of a menu and lines of text buttons.
-    fn has_shell(&self) -> bool {
-        false
-    }
     fn tab_height(&self, c: &Config) -> f32 {
         self.row_height(c)
     }
@@ -486,11 +474,16 @@ pub fn unbracket(text: &str) -> &str {
 /// user, its icons and textures.
 pub struct Style {
     id: String,
-    /// The built-in style that paints, or `skinned`.
-    base: &'static str,
+    /// The style that paints, or `skinned`. It may be one that is not installed, and then
+    /// Code paints.
+    base: String,
     painter: &'static dyn UiStyle,
     icons: Option<PathBuf>,
     assets: Option<PathBuf>,
+    /// Of an installed package, which has it, or why it cannot be used and Code is seen.
+    package: Option<Result<&'static Package, String>>,
+    /// It was chosen and is not installed.
+    is_missing: bool,
 }
 
 impl std::ops::Deref for Style {
@@ -503,6 +496,20 @@ impl std::ops::Deref for Style {
 impl Style {
     pub fn id(&self) -> &str {
         &self.id
+    }
+    pub fn package(&self) -> Option<&'static Package> {
+        self.package.as_ref()?.as_ref().ok().copied()
+    }
+    pub fn is_package(&self) -> bool {
+        self.package.is_some()
+    }
+    /// Why it is seen as Code.
+    pub fn problem(&self) -> Option<&str> {
+        if self.is_missing {
+            return Some(tr("it is not installed"));
+        }
+        let problem = self.package.as_ref()?.as_ref().err();
+        problem.map(String::as_str)
     }
     /// Paints the button with `button.png` when the style brings one.
     #[allow(clippy::too_many_arguments)]
@@ -533,13 +540,8 @@ impl Style {
 fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
     type Painter = (&'static str, &'static dyn UiStyle);
     static ALL: std::sync::LazyLock<Vec<Painter>> = std::sync::LazyLock::new(|| {
-        let graphic = SKINS.iter().map(|skin| {
-            let painter: &'static Graphic = Box::leak(Box::new(Graphic(*skin)));
-            (skin.look().id, painter as &dyn UiStyle)
-        });
-        std::iter::once((TUI, &Tui as &dyn UiStyle))
-            .chain(graphic)
-            .collect()
+        let code: &'static Graphic = Box::leak(Box::new(Graphic(Package::code())));
+        vec![(TUI, &Tui), (CODE, code)]
     });
     &ALL
 }
@@ -549,7 +551,7 @@ fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
 pub fn status_palette(c: &Config) -> Palette {
     let p = crate::theme::palette(c);
     let (own, _) = active(c).themes();
-    match own.contains(&crate::theme::current(c)) && c.accent_color.is_none() {
+    match own.contains(&crate::theme::shown(c)) && c.accent_color.is_none() {
         true => p,
         false => Palette {
             accent: p.frame,
@@ -558,25 +560,33 @@ pub fn status_palette(c: &Config) -> Palette {
     }
 }
 
-/// Blocks and TUI open with the menu in sight and keep that choice apart. Code always has it.
+/// TUI and the styles that open with the menu in sight keep that choice apart.
 pub fn menu_mode(c: &Config) -> &str {
-    match active(c) {
-        s if !s.has_shell() => &c.tui_menu_bar_mode,
-        s if s.code() => "always",
-        s if s.blocks() => &c.blocks_menu_bar_mode,
-        _ => &c.menu_bar_mode,
+    let style = active(c);
+    match style.skin().look().place.menu {
+        _ if style.is_terminal() => &c.tui_menu_bar_mode,
+        Menu::Fixed => "always",
+        Menu::Shown => &c.blocks_menu_bar_mode,
+        Menu::Chosen => &c.menu_bar_mode,
     }
 }
 
+/// Whether the menu cannot be hidden.
+pub fn is_menu_fixed(c: &Config) -> bool {
+    let style = active(c);
+    !style.is_terminal() && style.skin().look().place.menu == Menu::Fixed
+}
+
 pub fn set_menu_mode(c: &mut Config, mode: &str) {
-    match active(c) {
-        s if !s.has_shell() => c.tui_menu_bar_mode = mode.into(),
-        s if s.blocks() => c.blocks_menu_bar_mode = mode.into(),
+    let style = active(c);
+    match style.skin().look().place.menu {
+        _ if style.is_terminal() => c.tui_menu_bar_mode = mode.into(),
+        Menu::Shown => c.blocks_menu_bar_mode = mode.into(),
         _ => c.menu_bar_mode = mode.into(),
     }
 }
 
-/// The painter of a name; unknown ones get the usual graphical one.
+/// The painter of a built-in style, or Code.
 fn painter(id: &str) -> (&'static str, &'static dyn UiStyle) {
     let all = painters();
     *all.iter()
@@ -584,17 +594,47 @@ fn painter(id: &str) -> (&'static str, &'static dyn UiStyle) {
         .unwrap_or(&all[1])
 }
 
+/// The table of a style of the program or of a package.
+pub fn look(id: &str) -> Option<&'static Look> {
+    let find = |all: &[Arc<Style>]| {
+        let style = all.iter().find(|style| style.id == id && style.base == id);
+        style.filter(|style| !style.is_terminal()).cloned()
+    };
+    Some(with_all(find)?.skin().look())
+}
+
 fn builtin() -> Vec<Arc<Style>> {
     let make = |&(id, painter): &(&'static str, &'static dyn UiStyle)| {
         Arc::new(Style {
             id: id.to_owned(),
-            base: id,
+            base: id.to_owned(),
             painter,
             icons: None,
             assets: None,
+            package: None,
+            is_missing: false,
         })
     };
-    painters().iter().map(make).collect()
+    let styles = painters().iter().map(make);
+    #[cfg(any(test, feature = "testing"))]
+    let styles = styles.chain(of_repository().iter().cloned());
+    styles.collect()
+}
+
+/// The tests see the packages of `styles/` as if they were installed, except in a process
+/// that asks for the program as people get it.
+#[cfg(any(test, feature = "testing"))]
+fn of_repository() -> &'static [Arc<Style>] {
+    static ALL: std::sync::LazyLock<Vec<Arc<Style>>> = std::sync::LazyLock::new(|| {
+        if std::env::var_os("TEXTERM_ONLY_BUILTIN_STYLES").is_some() {
+            return vec![];
+        }
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../styles");
+        let styles = packages(Path::new(root));
+        offer(&styles);
+        styles
+    });
+    &ALL
 }
 
 /// The content of `styles/<id>.toml`.
@@ -626,7 +666,9 @@ fn valid_name(name: &str) -> bool {
         && !name.eq_ignore_ascii_case(SKINNED)
         && painters()
             .iter()
-            .all(|(id, _)| !name.eq_ignore_ascii_case(id))
+            .map(|(id, _)| id)
+            .chain(MOVED.iter().map(|(id, _)| id))
+            .all(|id| !name.eq_ignore_ascii_case(id))
 }
 
 /// Resolves a folder relative to the style; an absolute path stays as it is.
@@ -640,8 +682,53 @@ fn read_file(root: &Path, id: &str) -> Option<StyleFile> {
     toml::from_str(&fs::read_to_string(root.join(format!("{id}.toml"))).ok()?).ok()
 }
 
+/// The packages of the folder of the styles: each has a folder with its own name.
+fn packages(root: &Path) -> Vec<Arc<Style>> {
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
+    let mut packages: Vec<_> = entries
+        .filter_map(|entry| {
+            let id = entry.file_name().into_string().ok()?;
+            let folder = entry.path();
+            if !package::is_valid_id(&id) || !folder.join("style.toml").is_file() {
+                return None;
+            }
+            let package = Package::open(&folder).and_then(|package| {
+                let is_own = package.look().id == id;
+                is_own
+                    .then(|| &*Box::leak(Box::new(package)))
+                    .ok_or_else(|| tr("The folder of a style has the name of the style").to_owned())
+            });
+            let style = match &package {
+                Ok(package) => (
+                    package.look().id,
+                    &*Box::leak(Box::new(Graphic(package))) as &dyn UiStyle,
+                ),
+                Err(_) => painter(CODE),
+            };
+            Some(Arc::new(Style {
+                id,
+                base: style.0.to_owned(),
+                painter: style.1,
+                icons: None,
+                assets: None,
+                package: Some(package),
+                is_missing: false,
+            }))
+        })
+        .collect();
+    packages.sort_by(|a, b| a.id.cmp(&b.id));
+    packages
+}
+
 fn scan(root: &Path) -> Vec<Arc<Style>> {
     let mut styles = builtin();
+    // A package takes the place of a style of the program with its name.
+    for package in packages(root) {
+        match styles.iter_mut().find(|style| style.id == package.id) {
+            Some(style) => *style = package,
+            None => styles.push(package),
+        }
+    }
     let Ok(entries) = fs::read_dir(root) else {
         return styles;
     };
@@ -653,22 +740,26 @@ fn scan(root: &Path) -> Vec<Arc<Style>> {
                 return None;
             }
             let name = path.file_stem()?.to_str()?.to_owned();
-            if !valid_name(&name) {
+            // Beside a package, the file has the options the person chose for it.
+            if !valid_name(&name) || styles.iter().any(|style| style.id == name) {
                 return None;
             }
             let file = read_file(root, &name)?;
-            let base = file.base_style.as_deref();
-            let (known, painter) = painter(base.unwrap_or(MODERN));
+            let base = file.base_style.as_deref().unwrap_or(MODERN);
+            // The options of a package that was removed.
+            if base == name {
+                return None;
+            }
+            let own = if base == SKINNED { MODERN } else { base };
+            let own = styles.iter().find(|style| style.id == own);
             Some(Arc::new(Style {
                 id: name,
-                base: if base == Some(SKINNED) {
-                    SKINNED
-                } else {
-                    known
-                },
-                painter,
+                base: base.to_owned(),
+                painter: own.map_or(painter(CODE).1, |style| style.painter),
                 icons: resolve(root, &file.icons_dir),
                 assets: resolve(root, &file.assets_dir),
+                package: None,
+                is_missing: false,
             }))
         })
         .collect();
@@ -680,7 +771,93 @@ fn scan(root: &Path) -> Vec<Arc<Style>> {
 /// Reads the styles of the person from the disk. Call it at the start and after saving
 /// one, never on each frame.
 pub fn refresh() {
-    *STYLES.write().unwrap() = scan(&dir());
+    let styles = scan(&dir());
+    offer(&styles);
+    *STYLES.write().unwrap() = styles;
+}
+
+/// Lists the themes and the fonts of the packages with the others.
+fn offer(styles: &[Arc<Style>]) {
+    let packages = || styles.iter().filter_map(|style| style.package());
+    let themes = packages().flat_map(|package| package.themes.iter().cloned());
+    crate::theme::set_packages(themes.collect());
+    let fonts = packages().flat_map(|package| package.fonts.iter());
+    crate::ui::fonts::set_packages(
+        fonts
+            .map(|(name, bytes)| (name.as_str(), &**bytes))
+            .collect(),
+    );
+}
+
+/// The icons and the font that each of the styles of `MOVED` took with it.
+const MOVED_WITH: [(&str, &str, &str); 4] = [
+    ("orchard", "tiles", ""),
+    ("studio", "drafting", ""),
+    ("blocks", "pixels", "Pixelify Sans"),
+    ("doll", "stickers", "Nunito"),
+];
+
+/// The packages that have what the person chose when it was still in the program.
+fn wanted(c: &Config) -> Vec<&'static str> {
+    let style = active(c);
+    let base = if style.base == SKINNED {
+        MODERN
+    } else {
+        &style.base
+    };
+    let theme = crate::theme::current(c);
+    let has_theme = crate::theme::find(theme).is_some();
+    let has_icons = icon_set(&c.icon_style).is_some();
+    let wants = |id: &str, themes: &[&str]| {
+        let with = MOVED_WITH.iter().find(|(known, ..)| *known == id);
+        [style.id(), base].contains(&id)
+            || !has_theme && themes.contains(&theme)
+            || with.is_some_and(|(_, icons, font)| {
+                !has_icons && c.icon_style == *icons
+                    || c.interface_font == *font && !font.is_empty() && !fonts::is_here(font)
+            })
+    };
+    let is_here = |id: &str| with_all(|all| all.iter().any(|style| style.id == id));
+    let moved = MOVED.iter().filter(|(id, _)| !is_here(id));
+    let wanted = moved.filter(|(id, themes)| wants(id, themes));
+    wanted.map(|(id, _)| *id).collect()
+}
+
+/// Why what was chosen is seen as Code, for a message to the person.
+pub fn problem(c: &Config) -> Option<String> {
+    use crate::i18n::message;
+    let wanted = wanted(c);
+    if !wanted.is_empty() {
+        let files: Vec<_> = wanted.iter().map(|id| format!("{id}.zip")).collect();
+        let text = tr(
+            "Part of the look you chose is now a package, and Code is in its place. Download {files} from {address} and import it in Settings, Appearance. Your choice is kept.",
+        );
+        let text = message(text, "files", &files.join(", "));
+        return Some(message(&text, "address", PACKAGES));
+    }
+    let style = active(c);
+    let text = tr("The style {name} cannot be used, and Code is in its place: {why}");
+    let text = message(text, "name", style.id());
+    Some(message(&text, "why", style.problem()?))
+}
+
+/// The set of icons that a package calls `name`.
+pub fn icon_set(name: &str) -> Option<Set> {
+    let mut sets = icon_sets().into_iter();
+    let (_, pack) = sets.find(|(_, pack)| pack.name == name)?;
+    Some(Set::Own(pack))
+}
+
+/// The icons of each package, with the name of its style.
+pub fn icon_sets() -> Vec<(&'static str, &'static Pack)> {
+    let of = |style: &Arc<Style>| {
+        let look = style.package()?.look();
+        match look.icons {
+            Set::Own(pack) => Some((look.name, pack)),
+            _ => None,
+        }
+    };
+    with_all(|all| all.iter().filter_map(of).collect())
 }
 
 /// The built-in ones and, if `refresh` already ran, the ones of the user.
@@ -701,10 +878,20 @@ pub fn active(c: &Config) -> Arc<Style> {
     named(&c.ui_style)
 }
 
-/// The style called `id`, or Modern.
+/// The style called `id`. One that is not here is seen as Code, and keeps its name.
 pub fn named(id: &str) -> Arc<Style> {
-    let find = |all: &[Arc<Style>], id: &str| all.iter().find(|s| s.id == id).cloned();
-    with_all(|all| find(all, id).or_else(|| find(all, MODERN)).unwrap())
+    let known = with_all(|all| all.iter().find(|style| style.id == id).cloned());
+    known.unwrap_or_else(|| {
+        Arc::new(Style {
+            id: id.to_owned(),
+            base: CODE.to_owned(),
+            painter: painter(CODE).1,
+            icons: None,
+            assets: None,
+            package: None,
+            is_missing: true,
+        })
+    })
 }
 
 fn field_caret(cursor: Color32, fill: Color32) -> Color32 {
@@ -732,7 +919,7 @@ pub fn apply(ctx: &egui::Context, c: &Config, font: egui::FontFamily) {
     } else if let IconStyle::Drawn(set) = ui_style.icon_style() {
         crate::ui::icons::choose(ctx, set, p.accent);
     }
-    let strong = ui_style.has_shell().then(|| {
+    let strong = (!ui_style.is_terminal()).then(|| {
         let title = crate::ui::fonts::strong(ctx, c.ui_font_size * 15. / 13.);
         [title, crate::ui::fonts::medium(ctx, c.ui_font_size)]
     });
@@ -840,7 +1027,8 @@ pub fn params(c: &Config) -> toml::Table {
 }
 
 /// Applies the active style: its fixed values and then the saved options. With `migrate`,
-/// a style without a file keeps the current values of its options.
+/// a style of the program without a file keeps the current values of its options; those of
+/// a package may be the ones of Code, which was in its place.
 pub fn load(c: &mut Config, migrate: bool) {
     load_in(&dir(), c, migrate)
 }
@@ -853,7 +1041,9 @@ fn saved_params(root: &Path, c: &Config, id: &str) -> Option<toml::Table> {
 
 fn load_in(root: &Path, c: &mut Config, migrate: bool) {
     let style = active(c);
-    let saved = saved_params(root, c, style.id());
+    let is_code = style.problem().is_some();
+    let saved = saved_params(root, c, if is_code { CODE } else { style.id() });
+    let migrate = migrate && !is_code && !style.is_package();
     let schema = style.schema();
     for (key, value) in style.defaults() {
         let option = schema.iter().any(|spec| spec.key == key);
@@ -874,9 +1064,12 @@ pub fn switch(c: &mut Config, old: &str) {
 fn switch_in(root: &Path, c: &mut Config, old: &str) {
     let mut previous = c.clone();
     previous.ui_style = old.to_owned();
-    let options = params(&previous);
-    c.style_drafts
-        .insert(active(&previous).id().to_owned(), options);
+    let left = active(&previous);
+    // What is on is of Code, and not of the style that is not here.
+    if left.problem().is_none() {
+        c.style_drafts
+            .insert(left.id().to_owned(), params(&previous));
+    }
     load_in(root, c, false);
     let style = active(c);
     let saved = saved_params(root, c, style.id()).unwrap_or_default();
@@ -895,7 +1088,16 @@ fn commit_in(root: &Path, c: &mut Config) -> io::Result<()> {
     let mut pending = std::mem::take(&mut c.style_drafts);
     pending.insert(active_id, params(c));
     for (id, options) in pending {
+        // What is on now is of Code, and not of the style that could not be used.
+        let style = named(&id);
+        if style.problem().is_some() {
+            continue;
+        }
         let mut file = read_file(root, &id).unwrap_or_default();
+        if style.is_package() {
+            // Without its package, the file is not one more style.
+            file.base_style = Some(id.clone());
+        }
         if file.params == options && root.join(format!("{id}.toml")).exists() {
             continue;
         }
@@ -930,7 +1132,7 @@ fn save_in(root: &Path, name: &str, c: &Config) -> io::Result<()> {
     let style = active(c);
     let current = read_file(root, style.id()).unwrap_or_default();
     let file = StyleFile {
-        base_style: Some(style.base.to_owned()),
+        base_style: Some(style.base.clone()),
         icons_dir: current.icons_dir,
         assets_dir: current.assets_dir,
         params: params(c),
@@ -970,8 +1172,8 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
          digits, `-`, `_` and spaces, may not start with `_`, and may not be the \
          name of a built-in style or `skinned`. Pick it in Settings -> Appearance -> Interface style.\n\n\
          ## Top-level keys\n\n\
-         - `base_style`: `\"tui\"` (terminal look), `\"modern_gui\"` (rounded panes and icon bars), \
-         `\"orchard\"`, `\"studio\"`, `\"blocks\"`, `\"doll\"`, `\"code\"`, or `\"skinned\"` (Modern GUI painters plus your assets).\n\
+         - `base_style`: `\"tui\"` (terminal look), `\"code\"` (panes and icon bars), the id of an \
+         installed package, or `\"skinned\"` (the package `modern_gui` plus your assets).\n\
          - `icons_dir` (optional): folder of SVG icons, relative to this folder. Window control \
          icons: `pin.svg`, `minimize.svg`, `maximize.svg`, `close.svg`. Missing icons fall \
          back to the built-in glyphs.\n\
@@ -981,11 +1183,11 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
     let mut template = String::from(
         "# texterm style template. Copy to styles/<name>.toml and edit.\n\
          # Colors come from themes; this file only shapes the interface.\n\n\
-         base_style = \"modern_gui\" # tui | modern_gui | orchard | studio | blocks | doll | code | skinned\n\
+         base_style = \"code\" # tui | code | skinned | the id of a package\n\
          # icons_dir = \"my-style/icons\"   # explorer.svg, git.svg, ai.svg, settings.svg\n\
          # assets_dir = \"my-style/assets\" # button.png (9-slice)\n\n",
     );
-    for (base, style) in [painter(TUI), painter(MODERN)] {
+    for (base, style) in [painter(TUI), painter(CODE)] {
         md.push_str(&format!("## Options when `base_style = \"{base}\"`\n\n"));
         md.push_str("| key | values | default |\n|---|---|---|\n");
         let defaults = style.defaults();
@@ -1001,7 +1203,7 @@ fn export_in(root: &Path) -> io::Result<PathBuf> {
             }
             md.push_str(&format!("| `{}` | {values} | {default} |\n", spec.key));
             let line = format!("{} = {default}", spec.key);
-            if base == MODERN {
+            if base == CODE {
                 template.push_str(&format!("{line:<32} # {values}\n"));
             } else {
                 template.push_str(&format!("# {line:<30} # {values}\n"));
@@ -1034,9 +1236,28 @@ pub fn icon(ctx: &egui::Context, c: &Config, name: &str, size: f32) -> Option<eg
     texture
 }
 
+/// Reads a drawing that may be of a stranger: what it asks from the disk is not there.
+fn drawing(svg: &[u8]) -> Option<resvg::usvg::Tree> {
+    use resvg::usvg;
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _| None),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    usvg::Tree::from_data(svg, &options).ok()
+}
+
+/// The larger side of a drawing, in its own points.
+pub(super) fn svg_side(svg: &str) -> Option<f32> {
+    let size = drawing(svg.as_bytes())?.size();
+    Some(size.width().max(size.height()))
+}
+
 pub(super) fn rasterize(svg: &[u8], px: u32) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
+    use resvg::tiny_skia;
+    let tree = drawing(svg)?;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let size = tree.size();
     let scale = px as f32 / size.width().max(size.height()).max(1.);
@@ -1121,6 +1342,102 @@ fn outline(painter: &Painter, rect: Rect, radius: u8, color: Color32) {
 mod tests {
     use super::*;
 
+    /// The program as people get it, with no package installed, in a process of its own.
+    #[test]
+    fn who_used_a_moved_style_gets_it_back() {
+        let program = std::env::current_exe().unwrap();
+        let output = std::process::Command::new(program)
+            .args(["--exact", "ui::styles::tests::an_upgrade", "--ignored"])
+            .env("TEXTERM_ONLY_BUILTIN_STYLES", "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&output.stdout);
+        let is_good = output.status.success() && said.contains("1 passed");
+        assert!(is_good, "{said}{}", String::from_utf8_lossy(&output.stderr));
+    }
+
+    #[test]
+    #[ignore = "in a process that `who_used_a_moved_style_gets_it_back` opens"]
+    fn an_upgrade() {
+        if std::env::var_os("TEXTERM_ONLY_BUILTIN_STYLES").is_none() {
+            return;
+        }
+        let zips = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../styles");
+        refresh();
+        assert_eq!(names(), [TUI, CODE]);
+        for (id, [dark, light]) in MOVED {
+            let zip = format!("{id}.zip");
+            let used = |theme: &str| Config {
+                ui_style: id.into(),
+                theme: theme.into(),
+                ..Default::default()
+            };
+            // Only one of the things of the style, in another one.
+            let mut parts = vec![Config {
+                ui_style: TUI.into(),
+                theme: dark.into(),
+                ..Default::default()
+            }];
+            for (_, icons, font) in MOVED_WITH.iter().filter(|(known, ..)| *known == id) {
+                parts.push(Config {
+                    icon_style: (*icons).into(),
+                    ..Default::default()
+                });
+                parts.push(Config {
+                    interface_font: (*font).into(),
+                    ..Default::default()
+                });
+            }
+            parts.retain(|c| *c != Config::default());
+            // A style the person made from it.
+            let mine = format!("from_{id}");
+            fs::create_dir_all(dir()).unwrap();
+            let file = format!("base_style = \"{id}\"\ncorner_radius = 3\n");
+            fs::write(dir().join(format!("{mine}.toml")), file).unwrap();
+            // What the person chose in it, as the last version wrote it.
+            let own = "corner_radius = 5\n";
+            fs::write(dir().join(format!("{id}.toml")), own).unwrap();
+            refresh();
+            parts.push(Config {
+                ui_style: mine.clone(),
+                ..Default::default()
+            });
+
+            for (theme, code) in [(dark, "Code Dark"), (light, "Code Light")] {
+                let mut c = used(theme);
+                load(&mut c, true);
+                assert_eq!((c.ui_style.as_str(), c.theme.as_str()), (id, theme));
+                assert_eq!(active(&c).skin().look().id, CODE, "{id}");
+                assert_eq!(crate::theme::shown(&c), code);
+                assert!(problem(&c).unwrap().contains(&zip), "{id}");
+                // Saving the settings does not lose the choice.
+                commit(&mut c).unwrap();
+                assert_eq!((c.ui_style.as_str(), c.theme.as_str()), (id, theme));
+                let kept = fs::read_to_string(dir().join(format!("{id}.toml"))).unwrap();
+                assert_eq!(kept, own);
+            }
+            for c in &parts {
+                assert!(problem(c).is_some_and(|why| why.contains(&zip)), "{id}");
+            }
+
+            package::install::Incoming::open(&zips.join(&zip))
+                .and_then(|incoming| incoming.install())
+                .unwrap();
+            for theme in [dark, light] {
+                let mut c = used(theme);
+                load(&mut c, true);
+                assert_eq!(problem(&c), None);
+                assert_eq!(active(&c).skin().look().id, id);
+                assert_eq!(crate::theme::shown(&c), theme);
+                assert_eq!(c.corner_radius, 5);
+            }
+            for c in &parts {
+                assert_eq!(problem(c), None, "{id}");
+            }
+            assert_eq!(named(&mine).skin().look().id, id);
+        }
+    }
+
     #[test]
     fn styles_load_custom_files_and_render_icons() {
         let root = tempfile::tempdir().unwrap();
@@ -1139,7 +1456,7 @@ mod tests {
         assert_eq!(
             styles.iter().map(|s| s.id()).collect::<Vec<_>>(),
             [
-                TUI, MODERN, "orchard", "studio", "blocks", "doll", "code", "Mine"
+                TUI, CODE, "blocks", "doll", MODERN, "orchard", "studio", "Mine"
             ]
         );
         assert_eq!(styles[7].base, MODERN);
@@ -1165,6 +1482,35 @@ mod tests {
         assert_eq!(parts[8].1.max, egui::pos2(1., 1.));
     }
 
+    #[test]
+    fn a_package_is_installed_by_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("mine/style.toml", "format = 1\nid = \"mine\"");
+        write("mine/look.toml", "[measures]\nbar = 60");
+        // The options of a package are beside it, and are not one more style.
+        write("mine.toml", "corner_radius = 2");
+        write("child.toml", "base_style = \"mine\"");
+        write("old/style.toml", "format = 99\nid = \"old\"");
+        write("other/style.toml", "format = 1\nid = \"another\"");
+        write("empty/readme.txt", "");
+        let styles = scan(root.path());
+        let find = |id: &str| styles.iter().find(|style| style.id == id).unwrap();
+        let count = styles.iter().filter(|style| style.id == "mine").count();
+        assert_eq!((count, find("mine").skin().look().bar), (1, 60.));
+        assert_eq!(find("child").skin().look().bar, 60.);
+        // A broken one stays in the list, looks like Code and says why.
+        for id in ["old", "other"] {
+            assert!(find(id).problem().is_some(), "{id}");
+            assert_eq!(find(id).skin().look().id, "code");
+        }
+        assert!(styles.iter().all(|style| style.id != "empty"));
+    }
+
     /// Doll opens all pink; what the person changes in it is there when they come back,
     /// and nothing of it goes to the other styles.
     #[test]
@@ -1185,11 +1531,11 @@ mod tests {
         use crate::ui::icons::Set;
         go(&mut c, "doll");
         assert_eq!((c.theme.as_str(), c.corner_radius), ("Doll Day", 16));
-        assert_eq!(icons(&c), drawn(Set::Stickers));
+        assert_eq!(icons(&c), drawn(icon_set("stickers").unwrap()));
         (c.theme, c.icon_style) = ("Dracula".into(), "pixels".into());
         go(&mut c, "blocks");
         assert_eq!(c.theme, "Blocks Night");
-        assert_eq!(icons(&c), drawn(Set::Pixels));
+        assert_eq!(icons(&c), drawn(icon_set("pixels").unwrap()));
         go(&mut c, MODERN);
         assert_eq!((c.theme.as_str(), icons(&c)), ("Nord", drawn(Set::Lines)));
         // The same after saving and opening the program again.
@@ -1198,7 +1544,7 @@ mod tests {
         go(&mut c, "doll");
         assert_eq!(
             (c.theme.as_str(), icons(&c)),
-            ("Dracula", drawn(Set::Pixels))
+            ("Dracula", drawn(icon_set("pixels").unwrap()))
         );
         go(&mut c, "orchard");
         assert_eq!(c.window_controls_side, "left");
@@ -1215,8 +1561,12 @@ mod tests {
         use graphic::{Bar, Brush, Touch};
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(egui::pos2(3.5, 7.), egui::vec2(240., 41.));
+        let ids = [CODE, MODERN, "orchard", "studio", "blocks", "doll"];
+        let styles = ids.map(named);
+        assert!(styles.iter().all(|style| style.problem().is_none()));
         for (name, p) in crate::theme::all() {
-            for skin in SKINS {
+            for style in &styles {
+                let skin = style.skin();
                 let look = skin.look();
                 for theme in look.themes {
                     assert!(crate::theme::find(theme).is_some(), "{theme}");
@@ -1230,7 +1580,7 @@ mod tests {
                         skin.bar(b, rect, bar);
                     }
                     skin.head(b, rect);
-                    painter.add(skin.pane_fill(&ctx, rect, 8.into(), p.panel, true));
+                    painter.add(skin.pane_fill(&ctx, p, rect, 8.into(), p.panel, true));
                     skin.pane(b, rect, 8.);
                     skin.track(b, rect);
                     skin.knob(b, rect);

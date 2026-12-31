@@ -73,3 +73,25 @@ fn vim_frames_across_styles() {
         assert!(matches!(app.pending, Some(Pending::CloseBuffer)));
     }
 }
+
+/// `:wq` writes the file and leaves it; without a place to save, the text stays.
+#[test]
+fn save_and_close() {
+    let folder = tempfile::tempdir().unwrap();
+    let main = folder.path().join("main.tex");
+    fs::write(&main, "ação\n").unwrap();
+    let (ctx, mut app) = bare_app(Config {
+        editor_mode: "vim".into(),
+        ..Config::default()
+    });
+    app.home = None;
+    assert!(app.open_project_file(main.clone()));
+    app.buffers[0].replace(0..0, "🙂 ");
+    app.action(Action::SaveAndClose, &ctx);
+    assert_eq!(fs::read_to_string(&main).unwrap(), "🙂 ação\n");
+    assert!(app.active().path.is_none() && app.pending.is_none());
+
+    app.buffers[0].replace(0..0, "é");
+    app.action(Action::SaveAndClose, &ctx);
+    assert_eq!(app.active().rope().to_string(), "é");
+}

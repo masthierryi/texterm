@@ -1,0 +1,132 @@
+# Gift wrap behind the panes.
+[window]
+rest = [{ fill = "given" }, { image = "assets/wrap.svg", tile = [48, 48], over = "window", tint = { dark = { color = "white", alpha = 0.07 }, light = { color = "white", alpha = 0.5 } } }]
+[scene]
+rest = [
+  { gradient = ["frame", { color = "frame", mix = "accent", by = 0.35 }] },
+  { image = "assets/wrap.svg", tile = [48, 48], over = "window", tint = { dark = { color = "white", alpha = 0.07 }, light = { color = "white", alpha = 0.5 } } },
+  { image = "assets/cloud1.svg", tile = [412.55, 70], size = ["full", 70], at = "bottom", tint = "paper" },
+  { image = "assets/cloud2.svg", tile = [312.2, 70], inset = [-20, 0, 0, 0], size = ["full", 70], at = "bottom", tint = "paper" },
+  { image = "assets/sparkle.svg", inset = ["6%", "16%", 0, 0], at = "top left", size = [32, 32], offset = [-16, -16], tint = { color = "white", alpha = 0.824 } },
+  { image = "assets/sparkle.svg", inset = ["12%", "30%", 0, 0], at = "top left", size = [18, 18], offset = [-9, -9], tint = { color = "white", alpha = 0.824 } },
+  { image = "assets/sparkle.svg", inset = ["92%", "20%", 0, 0], at = "top left", size = [36, 36], offset = [-18, -18], tint = { color = "white", alpha = 0.824 } },
+  { image = "assets/sparkle.svg", inset = ["86%", "36%", 0, 0], at = "top left", size = [20, 20], offset = [-10, -10], tint = { color = "white", alpha = 0.824 } },
+  { image = "assets/sparkle.svg", inset = ["95%", "52%", 0, 0], at = "top left", size = [16, 16], offset = [-8, -8], tint = { color = "white", alpha = 0.824 } },
+  { image = "assets/sparkle.svg", inset = ["4%", "60%", 0, 0], at = "top left", size = [22, 22], offset = [-11, -11], tint = { color = "white", alpha = 0.824 } },
+]
+[window_shadow]
+rest = [{ shadow = { color = "accent", alpha = 0.35 }, offset = [0, 6], blur = 40 }]
+[menu_shadow]
+rest = [{ shadow = { color = "accent", alpha = 0.35 }, offset = [0, 6], blur = 24 }]
+[modal_head]
+rest = []
+[dropdown]
+rest = []
+[finder_row]
+rest = [{ fill = "press", radius = 6 }]
+[settings_rail]
+rest = [{ fill = "frame" }]
+
+# Cloth, and lace under a seam.
+[top_bar]
+rest = [
+  { gradient = [{ dark = { color = "frame", mix = "accent", by = 0.3 }, light = "candy" }, { dark = { color = "frame", mix = "accent", by = 0.12 }, light = { color = "candy", mix = "white", by = 0.4 } }], inset = [0, 0, 0, 9] },
+  { image = "assets/lace.svg", tile = [16, 18], size = ["full", 18], at = "bottom", offset = [0, -1], tint = "paper" },
+  { image = "assets/holes.svg", tile = [16, 18], size = ["full", 18], at = "bottom", offset = [0, -1], tint = { color = "accent", alpha = 0.6 } },
+  { fill = "paper", size = ["full", 6], at = "bottom", offset = [0, -9] },
+  { border = "accent", dash = [6, 4], width = 1.5, sides = ["top"], size = ["full", 1.5], at = "bottom", offset = [0, -11.25] },
+]
+[left_bar]
+rest = []
+# A satin ribbon.
+[status_bar]
+ink = { on = "accent" }
+rest = [
+  { fill = "accent" },
+  { fill = { color = "white", alpha = 0.133 }, size = ["full", "40%"], at = "top" },
+  { border = "thread", dash = [6, 4], width = 1.5, sides = ["top", "bottom"], inset = [0, 2.25] },
+]
+[head]
+rest = [{ border = { color = "accent", alpha = 0.7 }, dash = [6, 4], width = 1.5, sides = ["bottom"], inset = [14, 0, 14, 0.25] }]
+# A white border outside the pink one, as a cut sticker.
+[pane]
+rest = [{ border = "paper", width = 3, side = "outside" }]
+
+[button]
+rest = [{ fill = "soft_candy_base", radius = "pill", inset = [0, 0] }, { fill = "soft_candy", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [9, 2.5, 9, 5], size = ["full", "37%"], at = "top" }]
+hover = [{ fill = "soft_candy_light_base", radius = "pill", inset = [0, 0] }, { fill = "soft_candy_light", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [9, 2.5, 9, 5], size = ["full", "37%"], at = "top" }]
+on = [{ fill = "accent_base", radius = "pill", inset = [0, 0] }, { fill = "accent", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [9, 2.5, 9, 5], size = ["full", "37%"], at = "top" }]
+[primary]
+rest = [{ fill = "accent_base", radius = "pill", inset = [0, 0] }, { fill = "accent", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [9, 2.5, 9, 5], size = ["full", "37%"], at = "top" }]
+hover = [{ fill = "accent_light_base", radius = "pill", inset = [0, 0] }, { fill = "accent_light", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [9, 2.5, 9, 5], size = ["full", "37%"], at = "top" }]
+[tool]
+rest = []
+hover = [{ fill = { color = "paper", alpha = 0.75 }, radius = 12 }]
+on = [{ fill = "candy", radius = 12 }]
+[name]
+rest = []
+hover = [{ fill = { color = "paper", alpha = 0.75 }, radius = 12 }]
+on = [{ fill = "candy", radius = 12 }]
+# A round charm; the one that is open shines.
+[side_tool]
+rest = [{ fill = { color = "paper", alpha = 0.6 }, inset = 1, radius = "pill" }]
+hover = [{ fill = "paper_base", radius = "pill", inset = [0, 0] }, { fill = "paper", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [12.5, 2.5, 12.5, 5], size = ["full", "37%"], at = "top" }]
+on = [
+  { fill = "candy_base", radius = "pill", inset = [0, 0] },
+  { fill = "candy", radius = "pill", inset = [0, 0, 0, 2.5] },
+  { fill = "shine", radius = "pill", inset = [12.5, 2.5, 12.5, 5], size = ["full", "37%"], at = "top" },
+  { image = "assets/sparkle.svg", size = [14, 14], at = "top right", offset = [4, -2] },
+]
+[nav]
+rest = []
+hover = [{ fill = { color = "paper", alpha = 0.75 }, radius = 12 }]
+on = [{ fill = "row", inset = [2, 1], radius = "pill" }]
+
+[field]
+rest = [{ fill = { color = "paper", mix = "bg", by = 0.4 }, radius = "pill" }, { border = "candy", width = 1.5, radius = "pill" }]
+hover = [{ fill = { color = "paper", mix = "bg", by = 0.4 }, radius = "pill" }, { border = "accent", width = 1.5, radius = "pill" }]
+base = []
+[track]
+rest = [{ fill = "paper", radius = "pill" }, { border = "candy", width = 1.5, radius = "pill" }]
+[knob]
+rest = [{ fill = "candy_base", radius = "pill", inset = [3, 3] }, { fill = "candy", radius = "pill", inset = [3, 3, 3, 5.5] }, { fill = "shine", radius = "pill", inset = [12, 5.5, 12, 8], size = ["full", "37%"], at = "top" }]
+[switch]
+rest = [{ fill = "raised_base", radius = "pill", inset = [0, 0] }, { fill = "raised", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [8, 2.5, 8, 5], size = ["full", "37%"], at = "top" }]
+on = [{ fill = "accent_base", radius = "pill", inset = [0, 0] }, { fill = "accent", radius = "pill", inset = [0, 0, 0, 2.5] }, { fill = "shine", radius = "pill", inset = [8, 2.5, 8, 5], size = ["full", "37%"], at = "top" }]
+[switch_knob]
+rest = [{ image = "assets/knob.svg", size = [24, 24], offset = [0, -1] }]
+
+[row]
+rest = []
+hover = [{ fill = "row", radius = "pill" }]
+[tree_row]
+rest = [{ fill = "row", inset = [8, 1], radius = "pill" }]
+
+[tabs]
+rest = [{ border = { color = "accent", alpha = 0.5 }, dash = [6, 4], width = 1.5, sides = ["bottom"], inset = [10, 0, 10, 0.25] }]
+[tab]
+rest = []
+hover = [{ fill = { color = "candy", alpha = 0.3 }, inset = [2, 6], radius = "pill" }]
+on = [{ fill = "tag_base", radius = "pill", inset = [2, 6] }, { fill = "tag", radius = "pill", inset = [2, 6, 2, 8.5] }, { fill = "shine", radius = "pill", inset = [12, 8.5, 12, 11], size = ["full", "37%"], at = "top" }]
+
+# A star to pin and three hearts.
+[pin_button]
+rest = [{ image = "assets/heart.svg", size = [32, 32] }, { image = "assets/heart.svg", size = [26.3, 26.3], tint = "#B278F0" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5, -4.6], radius = 2 }]
+hover = [{ image = "assets/heart.svg", size = [35.4, 35.4] }, { image = "assets/heart.svg", size = [29.7, 29.7], tint = "#B278F0" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5.7, -5.2], radius = 2 }]
+ink = "none"
+hover_ink = "white"
+[minimize_button]
+rest = [{ image = "assets/heart.svg", size = [32, 32] }, { image = "assets/heart.svg", size = [26.3, 26.3], tint = "#FFBE3C" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5, -4.6], radius = 2 }]
+hover = [{ image = "assets/heart.svg", size = [35.4, 35.4] }, { image = "assets/heart.svg", size = [29.7, 29.7], tint = "#FFBE3C" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5.7, -5.2], radius = 2 }]
+ink = "none"
+hover_ink = "white"
+[maximize_button]
+rest = [{ image = "assets/heart.svg", size = [32, 32] }, { image = "assets/heart.svg", size = [26.3, 26.3], tint = "#40C8A0" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5, -4.6], radius = 2 }]
+hover = [{ image = "assets/heart.svg", size = [35.4, 35.4] }, { image = "assets/heart.svg", size = [29.7, 29.7], tint = "#40C8A0" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5.7, -5.2], radius = 2 }]
+ink = "none"
+hover_ink = "white"
+[close_button]
+rest = [{ image = "assets/heart.svg", size = [32, 32] }, { image = "assets/heart.svg", size = [26.3, 26.3], tint = "#F03278" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5, -4.6], radius = 2 }]
+hover = [{ image = "assets/heart.svg", size = [35.4, 35.4] }, { image = "assets/heart.svg", size = [29.7, 29.7], tint = "#F03278" }, { fill = { color = "white", alpha = 0.588 }, size = [4, 4], offset = [-5.7, -5.2], radius = 2 }]
+ink = "none"
+hover_ink = "white"

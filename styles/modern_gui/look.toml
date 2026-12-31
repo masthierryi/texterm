@@ -1,0 +1,49 @@
+themes = ["Graphite Dark", "Graphite Light"]
+opens = "dark"
+font = "Tela"
+
+[measures]
+radius = 10
+button_radius = 6
+gap = 0
+bar = 52
+side = 48
+tool = 32
+button = 32
+title = 28
+row = 28
+nav = 34
+tab = 40
+status = 28
+window_button = 32
+menu_gap = 0
+tool_icon = 0
+switch = [28, 16]
+switch_knob = [8, 8]
+
+[options]
+switch_first = false
+
+[colors]
+press = { color = "fg", alpha = 0.12 }
+hover = { color = "fg", alpha = 0.07 }
+
+[icons]
+name = "vector"
+line = 1.75
+tinted_files = false
+
+[icon_colors]
+
+[frames]
+button_padding = [10, 4]
+menu_margin = 6
+modal = "panel"
+modal_margin = 20
+window_line = "strong"
+field = "bg"
+field_line_width = 1
+focus_line_width = 2
+finder_field = "none"
+finder_radius = 0
+finder_line_width = 0

@@ -1,5 +1,30 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Styles are packages:** a ZIP of text files and pictures, imported in Settings with a preview, without compiling. [RICING.md](RICING.md) has the format, and `styles/` the ones to download.
+- **Suggestions of others are told by name,** and reviewed one after the other in the comparison itself.
+- **The terminal style** has its symbol, `[∫_]`, search, equation, table and references in the menu bar, and SOURCE / FAST beside the mode.
+- **[Every command](docs/en/commands.md)** in one page: what it does, how to open it and whether it goes online.
+- **[How each feature works](docs/en/how-it-works.md):** the use, the options and what is behind each one, in few lines.
+- **More of Vim:** `:wq`, `:x`, `:42`, `:s` and `:%s`, `?`, `*`, `#`, searches with regular expressions, `;` and `,`, `dj`, `dG`, `d}` and `<<`.
+- **Writing helper** (`Alt+H`), beside the cheatsheets: say what you want, such as *one equation on top of another*, and insert the code, with the same in LaTeX or Typst beside it.
+
+### Changed
+
+- **Only Code and TUI come with the program,** and new people start with Code. Modern, Orchard, Studio, Blocks and Doll are ZIPs. Who used one of them, or its theme, icons or font, keeps the choice, sees Code and is told which file to import; the options come back with it. The styles made from them (`styles/*.toml`) too.
+- **The name of the computer is never used.** Before the first suggestion or session, texterm asks how you want to be called.
+- While the window changes size, the panels follow it. The last drawing is kept only where the layout is slow.
+- The tabs of Code have Source / Fast and the recipes, and no longer the button of the PDF. *Move selection to a new file* is in the right button of the text.
+- An open menu bar hides the search and the recipes only where there is no room for both.
+- The ruler of Studio has no numbers, and the clouds of Doll repeat in two sizes.
+- In the terminal style, the bar of the PDF has the height and the line of the bars beside it, and the buttons of tables and matrices have signs.
+- The formulas of Fast Mode are larger, so that they look the size of the text.
+- **Suggestions open straight in the comparison,** without a window before it: author, reason, file and *1 of 5* above, with Accept, Reject and Skip. *1 of 5* lists them all.
+- **The program for TikZ drawings is found by itself** (TikZiT, KTikZ or TikzEdt), or you paste its path in Settings. The settings and [the docs](docs/en/configuration.md#drawings) say that it is installed apart.
+
 ## 0.6.1-beta.1
 
 Install over the earlier version. The first opening moves your keys from `secrets.toml` to the credential store of the system and deletes that file.
@@ -17,7 +42,7 @@ Install over the earlier version. The first opening moves your keys from `secret
 - **A drawing in its own program:** the TikZ or CeTZ at the cursor opens in TikZiT, KTikZ or another, and each save there comes back.
 - **Outline** of the document across its files (`Ctrl+Shift+O`), and a selection that becomes a file of its own (`Ctrl+Shift+X`).
 - **Checks between files:** references and citations that nothing defines, and commands whose package is missing, added with one click. Colors and completion in `.bib`.
-- **Code,** a style with the arrangement of the usual code editors, and [a guide](CUSTOMIZING.md) to make an interface of your own from a screenshot.
+- **Code,** a style with the arrangement of the usual code editors, and a guide to make an interface of your own from a screenshot.
 - **Aged paper** for the PDF, only on the screen: the file does not change.
 - **Packages for macOS,** Apple Silicon and Intel, built by the release workflow. Nobody has opened them on a real Mac yet.
 

@@ -59,7 +59,9 @@ On the screen, in the log of the compiler, in error messages and in what a sessi
 folder becomes `~`, and keys, passwords, invites and network addresses become `[REDACTED]`. **Settings >
 General > Privacy** (`hide_user`) shows your user name again; the button of the log is the same switch. A
 field with a path shows it whole while you edit it, and **Copy path** copies the real one. A suggested
-change is signed with the name of your account only while **Display name** is empty.
+change and a session show the **Display name** of the settings, never the one of your account: while there is
+none, texterm asks for it. A commit without a name in Git stops with an explanation, instead of using the
+one of the computer.
 
 On Windows, the first builds of 0.1.0 kept the settings in `%USERPROFILE%\.config\texterm`. Nothing reads that
 folder any more, and it can be deleted.

@@ -35,3 +35,6 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# What a picture test writes when it fails
+/tests/pictures/**/*.new.webp

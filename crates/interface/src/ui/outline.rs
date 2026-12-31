@@ -35,7 +35,7 @@ pub fn panel(
             pick = Some(Pick::Close);
         }
     };
-    if style.has_shell() {
+    if !style.is_terminal() {
         shell::pane_title(ui, c, tr("Outline"), close);
     } else {
         ui.horizontal(|ui| {

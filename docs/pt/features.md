@@ -1,7 +1,8 @@
 # Recursos
 
 O que o texterm faz, por assunto, com os limites de cada parte. O que ficou fora está em
-[Scope](../en/scope.md), em inglês.
+[Scope](../en/scope.md), em inglês, e [cada comando](commands.md) tem a sua linha: como abrir e se usa a rede.
+[Como cada recurso funciona](how-it-works.md) tem o uso, as opções e o que há por trás de cada um.
 
 ## Três formatos, um jeito de trabalhar
 
@@ -27,11 +28,13 @@ formato não tem aparece apagado.
   Digitar `(`, `[` ou `$` sobre uma seleção a envolve.
 - **Janelas de inserir**: símbolos (`Alt+S`), equações com prévia (`Alt+E`), tabelas e matrizes como
   em uma planilha (`Alt+T`), referências (`Alt+R`), imagens coladas (`Ctrl+Alt+V`) ou arrastadas.
+- **Ajuda para escrever** (`Alt+H`): diga o que quer, como *uma equação em cima da outra*, e ela mostra o
+  código para o documento aberto, pronto para inserir, ao lado do mesmo em LaTeX ou Typst.
 - **O desenho no programa dele.** *Inserir > Editar desenho em outro programa* abre o desenho em
-  TikZ ou CeTZ sob o cursor no programa escolhido (TikZiT, KTikZ…); cada gravação lá volta como uma
-  edição aqui.
+  TikZ ou CeTZ sob o cursor no TikZiT, no KTikZ ou em outro, que
+  [você instala à parte](configuration.md#desenhos); cada gravação lá volta como uma edição aqui.
 - **Estrutura** do documento inteiro, **dobras**, e uma seleção que vira um arquivo próprio
-  (`Ctrl+Shift+X`).
+  (botão direito ou `Ctrl+Shift+X`).
 - **Ortografia** em vários idiomas ao mesmo tempo e **gramática** por uma tabela de erros comuns em
   português, inglês e espanhol. As duas sem rede.
 - **Verificação ao digitar**: ambientes e chaves que não fecham, arquivos que faltam, rótulos
@@ -84,7 +87,7 @@ sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
   ao repositório no GitHub, GitLab, Gitea e Forgejo.
 - **Referências** do projeto, Crossref, arXiv, DOI, Zotero e Mendeley.
 - **Modelos**: dezoito com o programa, uma galeria com mais, e os seus.
-- **Outros programas**: importar do Word, LibreOffice e HTML e exportar para eles, pelo Pandoc. O
+- **Outros programas**: importar do Word, LibreOffice, HTML, EPUB e outros e exportar para eles, pelo Pandoc. O
   que não atravessou é listado.
 - Recuperação do que não foi salvo depois de uma queda, e comparação lado a lado quando outro
   programa muda um arquivo aberto.

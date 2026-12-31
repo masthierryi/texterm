@@ -17,6 +17,8 @@ mod failures;
 mod monkey;
 mod multiple;
 mod overlays;
+#[cfg(windows)]
+mod pictures;
 mod proposals;
 mod speed;
 mod vim;
@@ -204,9 +206,9 @@ fn settings_search_paints_caret_and_owns_editing_in_vim() {
         let text = "ç ã é 🙂";
         let out = run(vec![Event::Paste(text.into())]);
         let mut v = ctx.global_style().visuals.clone();
-        if style == "blocks" {
-            ui::styles::blocks::settings_visuals(&mut v);
-        }
+        ui::styles::named(style)
+            .skin()
+            .menu_visuals(&mut v, crate::theme::palette(&Config::default()));
         let stroke = v.text_cursor.stroke;
         assert!(stroke.width >= 1. && stroke.color.a() == 255);
         let light = |c: egui::Color32| {
@@ -394,8 +396,7 @@ fn the_status_line_says_the_mode_and_the_file() {
                 _ => None,
             })
             .collect();
-        let mode = if fast { "<~>" } else { "</>" };
-        for expected in [mode, "STD", "status.tex", "1:1"] {
+        for expected in ["SOURCE", "FAST", "STD", "status.tex", "1:1"] {
             assert!(
                 labels.iter().any(|l| l == expected),
                 "{expected}: {labels:?}"
@@ -5575,11 +5576,23 @@ fn a_drawing_comes_back_from_another_program() {
     let main = folder.path().join("main.tex");
     let text = "Ação 🙂\r\n\\begin{tikzpicture}\r\n\\draw (0,0);\r\n\\end{tikzpicture}\r\nfim\r\n";
     fs::write(&main, text).unwrap();
-    let (ctx, mut app) = bare_app(Config::default());
+    let program = folder.path().join("ação.exe");
+    let (ctx, mut app) = bare_app(Config {
+        drawing_program: format!("\"{}\"", program.display()),
+        ..Config::default()
+    });
     assert!(app.open_project_file(main));
     app.draw_outside(&ctx);
     assert!(app.notices.take().unwrap().contains("Place the cursor"));
     app.buffers[0].move_to(40, false);
+    app.draw_outside(&ctx);
+    assert!(app.notices.take().unwrap().contains("Install TikZiT"));
+    fs::write(&program, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    }
     app.draw_outside(&ctx);
     let file = app.drawing.as_ref().unwrap().file();
     let sent = fs::read_to_string(&file).unwrap();

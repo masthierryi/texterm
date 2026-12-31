@@ -1,7 +1,7 @@
 //! Edits a table or a matrix as a grid, with merged cells. `grid.rs` draws the cells and
 //! follows the keyboard and the pointer; `table_code.rs` reads and writes the code. In: the
 //! table under the cursor, a pasted one or none. Out: its code, in the format of the document.
-use super::{Answer, Desk, Panel, formula_area, formula_button, tool_button};
+use super::{Answer, Desk, Panel, formula_area, formula_button, sign, signed, tool_button};
 use crate::{
     config::Config,
     format::Format,
@@ -553,8 +553,9 @@ impl Table {
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 3.;
             let mut button = |ui: &mut egui::Ui, icon, name, tip, is_enabled, is_on| {
+                let label = signed(config, sign(icon), name);
                 // A deleted part does not go to the line below by itself.
-                if ui.available_size_before_wrap().x < widgets::tool_width(ui, config, name) {
+                if ui.available_size_before_wrap().x < widgets::tool_width(ui, config, &label) {
                     ui.end_row();
                 }
                 let button = ui.add_enabled_ui(is_enabled, |ui| {
@@ -797,26 +798,34 @@ impl Table {
         let height = widgets::row_height(ui);
         // The style of a Markdown document draws all the tables alike.
         if self.format != Format::Markdown {
-            const RULES: [(Lines, (&str, &str)); 4] = [
+            const RULES: [(Lines, &str, (&str, &str)); 4] = [
                 (
                     Lines::Books,
+                    "=-=",
                     ("Book", "Rules above, below and under the header"),
                 ),
-                (Lines::All, ("Grid", "Rules around every cell")),
-                (Lines::Rows, ("Horizontal", "Lines between the rows only")),
-                (Lines::None, ("No rules", "Text only")),
+                (Lines::All, "+++", ("Grid", "Rules around every cell")),
+                (
+                    Lines::Rows,
+                    "---",
+                    ("Horizontal", "Lines between the rows only"),
+                ),
+                (Lines::None, "", ("No rules", "Text only")),
             ];
-            const WIDTHS: [(Width, (&str, &str)); 3] = [
+            const WIDTHS: [(Width, &str, (&str, &str)); 3] = [
                 (
                     Width::Natural,
+                    ">-<",
                     ("Content", "As wide as the text of the cells"),
                 ),
                 (
                     Width::Line,
+                    "|-|",
                     ("Page", "As wide as the text of the page; long cells wrap"),
                 ),
                 (
                     Width::Pages,
+                    "|:|",
                     (
                         "Several pages",
                         "Long tables continue on the next page and repeat the header",
@@ -825,8 +834,9 @@ impl Table {
             ];
             ui.horizontal_wrapped(|ui| {
                 ui.label(tr("Rules"));
-                let now = RULES.iter().position(|(v, _)| *v == self.lines);
-                let names = RULES.map(|(_, name)| name);
+                let now = RULES.iter().position(|(v, ..)| *v == self.lines);
+                let labels = RULES.map(|(_, sign, (name, _))| signed(config, sign, name));
+                let names = std::array::from_fn::<_, 4, _>(|i| (labels[i].as_str(), RULES[i].2.1));
                 let picked =
                     shell::segmented(ui, config, "rules", &names, now.unwrap_or(0), height);
                 if let Some(i) = picked {
@@ -836,8 +846,10 @@ impl Table {
                 ui.label(tr("Width"));
                 // A Typst table continues on the next page by itself.
                 let count = if self.format == Format::Typst { 2 } else { 3 };
-                let now = WIDTHS.iter().position(|(v, _)| *v == self.width);
-                let names = &WIDTHS.map(|(_, name)| name)[..count];
+                let now = WIDTHS.iter().position(|(v, ..)| *v == self.width);
+                let labels = WIDTHS.map(|(_, sign, (name, _))| signed(config, sign, name));
+                let names = std::array::from_fn::<_, 3, _>(|i| (labels[i].as_str(), WIDTHS[i].2.1));
+                let names = &names[..count];
                 let picked = shell::segmented(ui, config, "width", names, now.unwrap_or(0), height);
                 if let Some(i) = picked {
                     self.width = WIDTHS[i].0;
@@ -890,15 +902,25 @@ impl Table {
                 }
             }
             ui.separator();
-            for (name, tip) in [
-                ("Identity", "Ones in the diagonal, zeros in the rest"),
-                ("Zeros", "Zeros in the selected cells, or in all of them"),
+            for (sign, name, tip) in [
                 (
+                    "1\\0",
+                    "Identity",
+                    "Ones in the diagonal, zeros in the rest",
+                ),
+                (
+                    "0 0",
+                    "Zeros",
+                    "Zeros in the selected cells, or in all of them",
+                ),
+                (
+                    "",
                     "a_ij",
                     "A letter with the row and the column in the selected cells, or in all of them",
                 ),
             ] {
-                let button = widgets::tool_text(ui, &config, name).on_hover_text(tr(tip));
+                let label = signed(&config, sign, name);
+                let button = widgets::tool_text(ui, &config, &label).on_hover_text(tr(tip));
                 if button.clicked() {
                     self.fill(name);
                 }
@@ -993,7 +1015,9 @@ impl Panel for Table {
         let modal = sized_modal(ctx, &config, "table", tr("Table"), width, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let now = usize::from(self.mode != Mode::Table);
-                let modes = [("Table", ""), ("Matrix", "")];
+                let modes = [("[#]", "Table"), ("( )", "Matrix")];
+                let [table, matrix] = modes.map(|(sign, name)| signed(&config, sign, name));
+                let modes = [(table.as_str(), ""), (matrix.as_str(), "")];
                 let height = widgets::row_height(ui);
                 match shell::segmented(ui, &config, "table_mode", &modes, now, height) {
                     Some(0) => {

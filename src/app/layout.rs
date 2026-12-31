@@ -10,7 +10,8 @@ use ui::styles::{PaneFrame, graphic::Brush};
 
 /// What the panels of a frame share while they are laid out.
 pub(super) struct Panes {
-    skin: &'static dyn ui::styles::Skin,
+    skin: &'static ui::styles::package::Package,
+    palette: crate::theme::Palette,
     /// How the graphical style frames each panel.
     frame: Option<PaneFrame>,
     shadow: Option<egui::Shadow>,
@@ -31,6 +32,7 @@ impl Panes {
         let frame = style.pane_frame(config, palette);
         Self {
             skin: style.skin(),
+            palette,
             frame,
             shadow: style
                 .skin()
@@ -148,10 +150,14 @@ impl Panes {
             if is_viewer {
                 (corners.sw, corners.se) = (0, 0);
             }
-            shapes.push(
-                self.skin
-                    .pane_fill(ctx, rect, corners, fill, is_tool && self.decorations),
-            );
+            shapes.push(self.skin.pane_fill(
+                ctx,
+                self.palette,
+                rect,
+                corners,
+                fill,
+                is_tool && self.decorations,
+            ));
         }
         shapes
     }
@@ -215,8 +221,11 @@ impl Texterm {
                     && self.diffs.active.is_none()
                     && self.active().kind == BufferKind::Document
             }
-            // In Blocks they are a chat over the panels.
-            _ => self.config.show_problems_panel && !ui::styles::active(&self.config).blocks(),
+            // They may be a log over the panels.
+            _ => {
+                let style = ui::styles::active(&self.config);
+                self.config.show_problems_panel && !style.skin().look().place.do_problems_float
+            }
         };
         let sides = self.config.panels.sides(self.config.modules).into_iter();
         sides
@@ -258,7 +267,7 @@ impl Texterm {
             .show(ui, |ui| {
                 let size = ui.available_size();
                 ui.set_min_size(size);
-                let has_shell = style.has_shell();
+                let has_shell = !style.is_terminal();
                 let seen = self.seen_config();
                 if has_shell {
                     gauges = self.shell(ui, show_menu);
@@ -267,9 +276,7 @@ impl Texterm {
                     egui::Panel::top("menu")
                         .resizable(false)
                         .frame(UiFrame::new().inner_margin(Margin::symmetric(12, 0)))
-                        .show(ui, |ui| {
-                            self.menu(ui);
-                        });
+                        .show(ui, |ui| self.terminal_menu(ui));
                 }
                 // The status line of the TUI stays below the text, beside the columns.
                 let is_command = self.vim.mode == VimMode::Command;
@@ -318,13 +325,13 @@ impl Texterm {
                     || self.config.enable_editor_tabs && self.sees(Panel::Tabs)
                     || self.buffers.iter().any(|b| b.review_snapshot);
                 let mut tabs = Rect::NOTHING;
-                // Round corners need some air; the tabs of Code touch the edge.
-                let code = style.code();
-                let inside = if panes.gap > 0. && !code { 6 } else { 0 };
+                // Round corners need some air; tabs with the actions of the file touch the edge.
+                let is_whole = style.skin().look().place.is_file_with_tabs;
+                let inside = if panes.gap > 0. && !is_whole { 6 } else { 0 };
                 if topbar {
                     let bar = egui::Panel::top("editor_topbar")
                         .resizable(false)
-                        .show_separator_line(!code)
+                        .show_separator_line(!is_whole)
                         .frame(
                             UiFrame::new()
                                 .inner_margin(Margin::symmetric(inside, 0))
@@ -333,8 +340,8 @@ impl Texterm {
                                     ..panes.margin()
                                 }),
                         )
-                        .show(ui, |ui| match code {
-                            true => self.code_tabs(ui),
+                        .show(ui, |ui| match is_whole {
+                            true => self.tabs_with_file(ui),
                             false => self.editor_tabs(ui),
                         });
                     tabs = bar.response.rect;
@@ -368,8 +375,8 @@ impl Texterm {
             );
         }
         panes.trim(ui.painter(), palette);
-        if style.blocks() {
-            self.blocks_messages(ui, frame.response.rect, gauges);
+        if style.skin().look().place.do_problems_float {
+            self.floating_problems(ui, frame.response.rect, gauges);
         }
         let enabled = !self.menu_open
             && self.settings.is_none()

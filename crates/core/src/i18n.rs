@@ -598,11 +598,11 @@ interface_texts! {
     motion_label = "Move by character or word";
     fold_label = "Fold or unfold sections";
     setup_dist = "Programs";
-    dist_body = "LaTeX: install MiKTeX or TeX Live with LuaLaTeX and Biber; Tectonic is an optional standalone alternative. Typst: install it from typst.app/open-source. Markdown: install Pandoc from pandoc.org, plus a program that writes the PDF, which can be Typst or a TeX distribution. texterm looks on PATH and in the usual folders.";
+    dist_body = "LaTeX: MiKTeX or TeX Live, with LuaLaTeX and Biber. Tectonic is an optional standalone alternative.\nTypst: typst.app/open-source\nMarkdown: Pandoc, from pandoc.org, and a program that writes the PDF, which can be Typst or a TeX distribution.\nSearch: texterm looks on PATH and in the usual folders.";
     setup_pdf = "PDF viewer";
-    pdf_body = "Set TEXTERM_PDFIUM_PATH to a trusted PDFium library matching the application architecture, place it beside the executable, or install it system-wide. Click the PDF to use viewer shortcuts. See Help → Interface & PDF Cheatsheet. Right-click to open the PDF menu.";
+    pdf_body = "Library: set TEXTERM_PDFIUM_PATH to a trusted PDFium matching the application architecture, place it beside the executable, or install it system-wide.\nShortcuts: a click on the PDF gives it the keyboard. The list is in Help → Interface & PDF Cheatsheet.\nMenu: a right-click on the PDF.";
     setup_steps = "Recipe steps";
-    step_body = "LaTeX: File → Edit Recipes defines the steps, and the default is chosen in Settings → LaTeX. %DOC% is the main file and %DOC_NO_EXT% is its name without extension. Full Run stops on failure and skips unnecessary passes. Draft Run omits graphics. Typst and Markdown need no recipe: each one has its program, set in Settings → Typst and Markdown.";
+    step_body = "LaTeX: File → Edit Recipes defines the steps, and Settings → LaTeX chooses the default.\n%DOC%: the main file.\n%DOC_NO_EXT%: its name without the extension.\nFull Run: stops on failure and skips unnecessary passes.\nDraft Run: omits graphics.\nTypst, Markdown: need no recipe. Each one has its program, set in Settings → Typst and Markdown.";
     source_code = "Source code: {url}";
     repository = "https://github.com/masthierryi/texterm";
     width_error = "Enter a positive numeric width factor, such as 0.8.";
@@ -856,8 +856,6 @@ interface_texts! {
     snippet_uncategorized = "Uncategorized";
     snippet_context_comment = "Comment";
     snippet_context_env = "Env: {environment}";
-    command_prompt = ":";
-    search_prompt = "/";
     position = "{line}:{column}";
     dirty_marker = "●";
     help_button = "[?]";

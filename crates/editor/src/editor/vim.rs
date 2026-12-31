@@ -16,6 +16,7 @@ use super::{
 };
 use crate::config::Config;
 mod motion;
+mod pattern;
 mod visual;
 use motion::{word_backward, word_class, word_end, word_forward};
 
@@ -40,10 +41,14 @@ pub struct VimKeyHandler {
     smartcase: bool,
     pub command: String,
     pub searching: bool,
+    /// The last search went up, with `?` or `#`, and `n` goes on that way.
+    backward: bool,
     pending: &'static str,
     showcmd: String,
     count: usize,
     find: Option<char>,
+    /// The last `f`, `t`, `F` or `T` and its character, for `;` and `,`.
+    last_find: Option<(char, char)>,
     named: Option<char>,
     pub(super) registers: std::collections::HashMap<char, (String, bool)>,
     yank: Option<String>,
@@ -94,14 +99,22 @@ impl VimKeyHandler {
                 return Outcome::Handled;
             }
             self.last_search.clone_from(&command);
-            let Some(found) = self.search(buffer, &command, true) else {
+            let Some(found) = self.search(buffer, &command, !self.backward) else {
                 return Outcome::SearchMiss(command);
             };
             buffer.move_to(found, false);
             return Outcome::Handled;
         }
+        if let Some(line) = pattern::address(buffer, &command) {
+            buffer.move_to(first_text(buffer, line), false);
+            return Outcome::Handled;
+        }
+        if let Some(outcome) = self.substitute(buffer, command.trim_start()) {
+            return outcome;
+        }
         match command.trim() {
             "" => Outcome::Handled,
+            "wq" | "x" => Outcome::Action(Action::SaveAndClose),
             "w" => Outcome::Action(Action::Save),
             "q!" => Outcome::Action(Action::ForceQuit),
             "q" => Outcome::Action(Action::CloseBuffer),
@@ -142,6 +155,15 @@ impl VimKeyHandler {
         }
     }
 
+    /// What comes before the command being typed.
+    pub fn prompt(&self) -> char {
+        match (self.searching, self.backward) {
+            (false, _) => ':',
+            (true, false) => '/',
+            (true, true) => '?',
+        }
+    }
+
     pub fn pending_command(&self) -> Option<&str> {
         (!self.showcmd.is_empty() && matches!(self.mode, VimMode::Normal | VimMode::Visual))
             .then_some(self.showcmd.as_str())
@@ -179,34 +201,8 @@ impl VimKeyHandler {
         }
         self.showcmd.push(character);
         if let Some(motion) = self.find.take() {
-            let cursor = buffer.cursor;
-            let forward = matches!(motion, 'f' | 't');
-            let start = buffer.rope().line_to_char(buffer.line());
-            let end = buffer.line_end(buffer.line());
-            let mut positions: Box<dyn Iterator<Item = usize>> = if forward {
-                Box::new(cursor + 1..end)
-            } else {
-                Box::new((start..cursor).rev())
-            };
-            if let Some(at) = positions.find(|&pos| {
-                if buffer.rope().char(pos) != character {
-                    return false;
-                }
-                self.count = self.count.saturating_sub(1);
-                self.count == 0
-            }) {
-                let at = match motion {
-                    't' => at - 1,
-                    'T' => at + 1,
-                    _ => at,
-                };
-                if matches!(self.pending, "c" | "d" | "y") {
-                    let range = if forward { cursor..at + 1 } else { at..cursor };
-                    self.apply_operator(buffer, self.pending, range);
-                } else {
-                    buffer.move_to(at, self.mode == VimMode::Visual);
-                }
-            }
+            self.last_find = Some((motion, character));
+            self.find_character(buffer, motion, character, false);
             self.clear_pending();
             return;
         }
@@ -223,7 +219,19 @@ impl VimKeyHandler {
             self.pending = "\"";
             return;
         }
-        if matches!(self.pending, "" | "d" | "c" | "y" | ">") {
+        if matches!(self.pending, "" | "d" | "c" | "y" | ">" | "<") {
+            if matches!(character, ';' | ',') {
+                if let Some((motion, target)) = self.last_find {
+                    let motion = match (character, motion.is_lowercase()) {
+                        (';', _) => motion,
+                        (_, true) => motion.to_ascii_uppercase(),
+                        (_, false) => motion.to_ascii_lowercase(),
+                    };
+                    self.find_character(buffer, motion, target, true);
+                }
+                self.clear_pending();
+                return;
+            }
             if let Some(digit) = character.to_digit(10)
                 && (digit != 0 || self.count != 0)
             {
@@ -245,7 +253,7 @@ impl VimKeyHandler {
             self.register = text.clone();
             self.register_linewise = *linewise;
         }
-        let repeat = self.pending.is_empty() && "hjklwbe{}nN".contains(character);
+        let repeat = self.pending.is_empty() && "hjklwbe{}nN*#".contains(character);
         let repeats = if repeat { self.count.max(1) } else { 1 };
         if self.quick_edit(character, buffer) {
             self.clear_pending();
@@ -256,6 +264,64 @@ impl VimKeyHandler {
         }
         if self.pending.is_empty() {
             self.clear_pending();
+        }
+    }
+
+    /// `f`, `t`, `F` and `T`. Again, `t` skips the character it already stopped before.
+    fn find_character(&mut self, b: &mut DocumentBuffer, motion: char, target: char, again: bool) {
+        let cursor = b.cursor;
+        let forward = matches!(motion, 'f' | 't');
+        let skipped = usize::from(again && matches!(motion, 't' | 'T'));
+        let start = b.rope().line_to_char(b.line());
+        let mut positions: Box<dyn Iterator<Item = usize>> = if forward {
+            Box::new(cursor + 1 + skipped..b.line_end(b.line()))
+        } else {
+            Box::new((start..cursor.saturating_sub(skipped)).rev())
+        };
+        let mut left = self.count.max(1);
+        let Some(at) = positions.find(|&pos| {
+            left -= usize::from(b.rope().char(pos) == target);
+            left == 0
+        }) else {
+            return;
+        };
+        let at = match motion {
+            't' => at - 1,
+            'T' => at + 1,
+            _ => at,
+        };
+        if matches!(self.pending, "c" | "d" | "y") {
+            let range = if forward { cursor..at + 1 } else { at..cursor };
+            self.apply_operator(b, self.pending, range);
+        } else {
+            b.move_to(at, self.mode == VimMode::Visual);
+        }
+    }
+
+    /// `dd`, `dj`, `dG`: whole lines, with both ends.
+    fn apply_to_lines(&mut self, b: &mut DocumentBuffer, verb: &str, [first, last]: [usize; 2]) {
+        let range = b.line_range(first).start..b.line_range(last).end;
+        self.register_linewise = true;
+        self.register = format!(
+            "{}{}",
+            b.rope().slice(range.start..b.line_end(last)),
+            b.newline()
+        );
+        self.save_register(verb == "y");
+        match verb {
+            "c" => {
+                b.replace(range.start..b.line_end(last), "");
+                self.mode = VimMode::Insert;
+            }
+            "d" => {
+                let is_end = range.end == b.len() && range.end == b.line_end(last);
+                let start = match first > 0 && is_end {
+                    true => b.line_end(first - 1),
+                    false => range.start,
+                };
+                b.replace(start..range.end, "");
+            }
+            _ => b.move_to(b.cursor.min(range.end), false),
         }
     }
 
@@ -365,7 +431,27 @@ impl VimKeyHandler {
             let count = self.count.max(1);
             let last = (line + count - 1).min(buffer.rope().len_lines() - 1);
             let start = buffer.line_range(line).start;
+            let end = pattern::last_line(buffer).max(line);
+            let lines = match character {
+                'j' => (line + count <= end).then_some([line, line + count]),
+                'k' => line.checked_sub(count).map(|first| [first, line]),
+                'G' => {
+                    let target = self.count.checked_sub(1).unwrap_or(end).min(end);
+                    Some([line.min(target), line.max(target)])
+                }
+                _ if pending.starts_with(character) => Some([line, last]),
+                _ => None,
+            };
             match (pending, character) {
+                (">" | "<", _) => {
+                    if let Some([first, last]) = lines {
+                        buffer.move_to(buffer.rope().line_to_char(first), false);
+                        buffer.move_to(buffer.line_end(last), true);
+                        buffer.indent_lines(config.indent_width, pending == "<");
+                        buffer.move_to(first_text(buffer, first), false);
+                    }
+                    return;
+                }
                 ("g", 'c') => {
                     self.pending = "gc";
                     return;
@@ -379,36 +465,13 @@ impl VimKeyHandler {
                     buffer.smart_reindent(start..buffer.len(), config.indent_width);
                     return;
                 }
-                (">", '>') => {
-                    buffer.move_to(start, false);
-                    buffer.move_to(buffer.line_end(last), true);
-                    buffer.indent(config.indent_width, false);
-                    buffer.move_to(start + config.indent_width, false);
-                    return;
-                }
                 ("c", 'c') => {
                     self.apply_operator(buffer, "c", start..buffer.line_end(last));
                     return;
                 }
-                ("d", 'd') | ("y", 'y') => {
-                    let range = start..buffer.line_range(last).end;
-                    self.register_linewise = true;
-                    self.register = format!(
-                        "{}{}",
-                        buffer.rope().slice(range.start..buffer.line_end(last)),
-                        buffer.newline()
-                    );
-                    self.save_register(character == 'y');
-                    if character == 'd' {
-                        let start = if range.end == buffer.len()
-                            && buffer.line() > 0
-                            && range.end == buffer.line_end(last)
-                        {
-                            buffer.line_end(buffer.line() - 1)
-                        } else {
-                            range.start
-                        };
-                        buffer.replace(start..range.end, "");
+                ("d" | "y", 'd' | 'y' | 'j' | 'k' | 'G') | ("c", 'j' | 'k' | 'G') => {
+                    if let Some(lines) = lines {
+                        self.apply_to_lines(buffer, pending, lines);
                     }
                     return;
                 }
@@ -436,6 +499,7 @@ impl VimKeyHandler {
                             'b' => Some(word_backward(buffer, cursor)..cursor),
                             'e' => Some(cursor..(word_end(buffer, cursor) + 1).min(buffer.len())),
                             '$' => Some(cursor..buffer.line_end(buffer.line())),
+                            '{' | '}' => Some(paragraphs(buffer, count, character == '}')),
                             '0' => Some(buffer.rope().line_to_char(buffer.line())..cursor),
                             _ => None,
                         }
@@ -478,14 +542,21 @@ impl VimKeyHandler {
                 buffer.move_to(buffer.rope().line_to_char(line), visual);
             }
             '^' => buffer.move_to(first_text(buffer, buffer.line()), visual),
-            '{' | '}' => buffer.move_to(paragraph(buffer, character == '}'), visual),
+            '{' | '}' => buffer.move_to(paragraph(buffer, buffer.line(), character == '}'), visual),
             '%' => {
                 if let Some(target) = matching_bracket(buffer) {
                     buffer.move_to(target, visual);
                 }
             }
             'n' | 'N' => {
-                if let Some(found) = self.search(buffer, &self.last_search, character == 'n') {
+                let forward = (character == 'n') != self.backward;
+                if let Some(found) = self.search(buffer, &self.last_search, forward) {
+                    buffer.move_to(found, visual);
+                }
+            }
+            '*' | '#' if self.take_word(buffer, visual) => {
+                self.backward = character == '#';
+                if let Some(found) = self.search(buffer, &self.last_search, !self.backward) {
                     buffer.move_to(found, visual);
                 }
             }
@@ -514,10 +585,13 @@ impl VimKeyHandler {
                 };
                 buffer.move_to(cursor, !visual);
             }
-            ':' | '/' => {
+            ':' | '/' | '?' => {
                 self.mode = VimMode::Command;
                 self.command.clear();
-                self.searching = character == '/';
+                self.searching = character != ':';
+                if self.searching {
+                    self.backward = character == '?';
+                }
             }
             'R' if !visual => self.mode = VimMode::Replace,
             'i' | 'a' | 'o' | 'O' if !visual => {
@@ -549,6 +623,7 @@ impl VimKeyHandler {
                 self.visual_edit(buffer, character, config.indent_width)
             }
             '>' if !visual => self.pending = ">",
+            '<' if !visual => self.pending = "<",
             '=' if !visual => self.pending = "=",
             'r' if !visual => self.pending = "r",
             'c' if !visual => self.pending = "c",
@@ -628,12 +703,15 @@ impl KeyHandler for VimKeyHandler {
             self.recording.clear();
             self.changed = false;
         }
+        // As in Vim, `.` does not repeat a `:s`.
+        let is_command = self.mode == VimMode::Command;
         let before = buffer.rope().clone();
         let outcome = self.dispatch(event, buffer, config);
         self.recording.push(event.clone());
         let redo = matches!(event, Event::Key { key: Key::R, modifiers, .. } if modifiers.ctrl);
-        self.changed |=
-            !buffer.same_revision(&before) && !(starts_command && (text == "u" || redo));
+        self.changed |= !buffer.same_revision(&before)
+            && !is_command
+            && !(starts_command && (text == "u" || redo));
         if idle(self) && self.changed {
             self.last_change = std::mem::take(&mut self.recording);
             self.changed = false;
@@ -803,48 +881,9 @@ fn first_text(buffer: &DocumentBuffer, line: usize) -> usize {
         .unwrap_or(end)
 }
 
-/// The next occurrence from the cursor on, going around the document.
-impl VimKeyHandler {
-    fn search(&self, buffer: &DocumentBuffer, query: &str, forward: bool) -> Option<usize> {
-        let case = match (query.rfind(r"\c"), query.rfind(r"\C")) {
-            (None, None) => None,
-            (ic, cs) => Some(ic > cs),
-        };
-        let literal = query.replace(r"\c", "").replace(r"\C", "");
-        if literal.is_empty() {
-            return None;
-        }
-        let insensitive = case.unwrap_or(
-            self.ignorecase && !(self.smartcase && literal.chars().any(char::is_uppercase)),
-        );
-        let pattern = regex::RegexBuilder::new(&regex::escape(&literal))
-            .case_insensitive(insensitive)
-            .build()
-            .ok()?;
-        let rope = buffer.rope();
-        let text = rope.to_string();
-        let at = rope.char_to_byte(buffer.cursor);
-        let hits = pattern.find_iter(&text);
-        let found = if forward {
-            pattern
-                .find_at(
-                    &text,
-                    rope.char_to_byte(adjacent(buffer, buffer.cursor, true)),
-                )
-                .or_else(|| pattern.find(&text))
-        } else {
-            hits.take_while(|m| m.start() < at)
-                .last()
-                .or_else(|| pattern.find_iter(&text).last())
-        }?;
-        Some(buffer.rope().byte_to_char(found.start()))
-    }
-}
-
 /// The blank line that ends the paragraph in the given direction.
-fn paragraph(buffer: &DocumentBuffer, forward: bool) -> usize {
+fn paragraph(buffer: &DocumentBuffer, line: usize, forward: bool) -> usize {
     let blank = |line: &usize| first_text(buffer, *line) == buffer.line_end(*line);
-    let line = buffer.line();
     let last = buffer.rope().len_lines() - 1;
     let target = if forward {
         (line..=last).skip_while(blank).find(blank)
@@ -856,6 +895,23 @@ fn paragraph(buffer: &DocumentBuffer, forward: bool) -> usize {
         None if forward => buffer.len(),
         None => 0,
     }
+}
+
+/// From the cursor to the blank line `count` paragraphs away. From the middle of a line, the
+/// break before the blank line stays.
+fn paragraphs(buffer: &DocumentBuffer, count: usize, forward: bool) -> Range<usize> {
+    let cursor = buffer.cursor;
+    let line_of = |at| buffer.rope().char_to_line(at);
+    let target = (0..count).fold(cursor, |at, _| paragraph(buffer, line_of(at), forward));
+    if !forward {
+        return target.min(cursor)..cursor;
+    }
+    let line = line_of(target);
+    let is_inside = cursor > first_text(buffer, buffer.line());
+    if is_inside && line > buffer.line() && target == buffer.rope().line_to_char(line) {
+        return cursor..buffer.line_end(line - 1);
+    }
+    cursor..target
 }
 
 /// The pair of the first bracket from the cursor on in this line.
@@ -1125,6 +1181,105 @@ mod tests {
             (r"\f{a{b}}", "%%", r"\f|{a{b}}"),
         ] {
             assert_eq!(after(text, keys), expected, "{keys}");
+        }
+    }
+
+    /// The text after `keys`, in which `\n` stands for Enter.
+    fn run(text: &str, keys: &str) -> (String, Outcome) {
+        let mut b = DocumentBuffer::new(None, BufferKind::Document, text);
+        let mut vim = VimKeyHandler::default();
+        let mut last = Outcome::Handled;
+        for key in keys.chars() {
+            let event = Event::Text(key.to_string());
+            last = match key {
+                '\n' => vim.submit(&mut b),
+                _ => vim.handle(&event, &mut b, &Config::default()),
+            };
+        }
+        let mut text = b.rope().to_string();
+        text.insert(b.rope().char_to_byte(b.cursor), '|');
+        (text, last)
+    }
+
+    #[test]
+    fn operators_over_lines_and_paragraphs() {
+        for (text, keys, expected) in [
+            ("a\nb\nc\nd", "jdj", "a\n|d"),
+            ("a\nb\nc\nd", "d2j", "|d"),
+            ("a\nb", "jdj", "a\n|b"),
+            ("a\nb\nc", "jdk", "|c"),
+            ("a\nb\nc", "jdG", "a|"),
+            ("a\r\nç\r\nc\r\n", "jdG", "a\r\n|"),
+            ("a\nb\nc\nd", "jd3G", "a\n|d"),
+            ("a\nb\nc", "yjGp", "a\nb\nc\n|a\nb"),
+            ("a\nb\nc", "cjx", "x|\nc"),
+            ("a\nb\n\nc", "d}", "|\nc"),
+            ("ação um\nb\n\nc", "wd}", "ação |\n\nc"),
+            ("a\n\nb\n\nc", "d2}", "|\nc"),
+            ("a\n\nb\nc", "Gd{", "a\n|c"),
+            ("        a", "<<", "    |a"),
+            ("    a\n  b\nc", "<j", "|a\nb\nc"),
+            ("a\nb\nc", ">j", "    |a\n    b\nc"),
+            ("a\nb", ">>.", "        |a\nb"),
+        ] {
+            assert_eq!(run(text, keys).0, expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn repeated_finds_and_searches() {
+        for (text, keys, expected) in [
+            ("a,b,c,d", "f,;", "a,b|,c,d"),
+            ("a,b,c,d", "f,;;,", "a,b|,c,d"),
+            ("a,b,c,d", "t,;", "a,|b,c,d"),
+            ("a,b,c,d", "$F,;", "a,b|,c,d"),
+            ("ç,b,c,d", "f,d;", "ç|c,d"),
+            ("ab a abc a", "*", "|ab a abc a"),
+            ("ab a abc a", "w*", "ab a abc |a"),
+            ("um ação um ação", "$#", "um |ação um ação"),
+            ("a b a b a", "*n#", "a b |a b a"),
+            ("x1 x2 x3", "$?x\\d\nn", "x1 |x2 x3"),
+            ("x1 x2 x3", "/x\\d\nN", "|x1 x2 x3"),
+        ] {
+            assert_eq!(run(text, keys).0, expected, "{keys}");
+        }
+    }
+
+    #[test]
+    fn lines_and_substitutions() {
+        for (text, keys, expected) in [
+            ("a\nb\nc", ":3\n", "a\nb\n|c"),
+            ("a\nb\nc\n", ":42\n", "a\nb\n|c\n"),
+            ("a a\na", ":s/a/é/\n", "|é a\na"),
+            ("a a\na", ":s/a/é/g\n", "|é é\na"),
+            ("a a\r\na 🙂 a", ":%s/a/é\n", "é a\r\n|é 🙂 a"),
+            ("a\nb a\n  a\na", ":2,3s/a/x/\n", "a\nb x\n  |x\na"),
+            ("a\na\na", "jVj:s/a/x/\n", "a\nx\n|x"),
+            (
+                "um dois",
+                ":s/\\(um\\) \\(dois\\)/\\2 \\1 &/\n",
+                "|dois um um dois",
+            ),
+            ("a/b", ":s/\\//\\\\/\n", "|a\\b"),
+            ("a/b", ":s#/#-#\n", "|a-b"),
+            ("a b\nc", ":s/ /\\r/\n", "a\n|b\nc"),
+            ("a\nb", ":%s/$/;/\n", "a;\n|b;"),
+            ("A a", ":s/a/x/gi\n", "|x x"),
+            ("\\alpha", ":s/alpha/\\beta/\n", "|\\\\beta"),
+            ("a a", "/a\n:s//x/g\n", "|x x"),
+            // One step to undo, and `.` repeats what came before.
+            ("a a\na a", ":%s/a/x/g\nu", "|a a\na a"),
+            ("abc a", "x:s/a/z/\n.", "|c z"),
+        ] {
+            assert_eq!(run(text, keys).0, expected, "{keys}");
+        }
+        assert!(matches!(run("a", ":s/z/x/\n").1, Outcome::SearchMiss(z) if z == "z"));
+        for unknown in [":s\n", ":s/a/b/c\n", ":9z\n"] {
+            assert!(matches!(run("a", unknown).1, Outcome::UnknownCommand(_)));
+        }
+        for close in [":wq\n", ":x\n"] {
+            let close = run("a", close).1;
+            assert!(matches!(close, Outcome::Action(Action::SaveAndClose)));
         }
     }
 

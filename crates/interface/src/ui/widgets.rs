@@ -56,7 +56,7 @@ pub fn tab_with_layout(
     let (style, _) = active_style(ui);
     let text = style.tab_text(palette, active);
     let label = egui::RichText::new(label).color(text);
-    let label = if style.code() {
+    let label = if style.skin().look().detail.are_tabs_small {
         label.small()
     } else {
         label.strong()
@@ -152,7 +152,7 @@ pub fn pane_separator(ui: &Ui, edge: [egui::Pos2; 2], palette: crate::theme::Pal
 pub fn paint(ui: &Ui, center: egui::Pos2, state: Option<bool>) -> f32 {
     let color = ui.visuals().selection.stroke.color;
     let (style, palette) = active_style(ui);
-    if style.terminal_labels() {
+    if style.is_terminal() {
         // The same `[x]` / `[ ]` of the settings and of the menus.
         let look = style.row_look(palette, false, false, Some(state));
         let rect = ui.painter().text(
@@ -236,29 +236,22 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     let text = tr(text);
     let (style, p) = active_style(ui);
     let mut button = egui::Button::new("").fill(ui.visuals().extreme_bg_color.to_opaque());
-    if style.has_shell() {
+    if !style.is_terminal() {
         button = button.fill(p.raised).stroke(Stroke::NONE);
     }
     let button = ui.add_sized([width, ui.spacing().interact_size.y], button);
     button
         .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, ui.is_enabled(), text));
     let is_lit = button.has_focus() || button.hovered();
-    let ring = |width: f32, color, radius: f32| {
-        let inside = egui::StrokeKind::Inside;
-        ui.painter()
-            .rect_stroke(button.rect, radius, (width, color), inside);
-    };
-    if style.blocks() {
-        use super::styles::blocks::{GREEN, INK, IRON, SILVER, bevel};
-        let is_light = ui.visuals().text_color() == INK || !p.is_dark();
+    if !style.is_terminal() {
+        let is_light = ui.visuals().text_color() != p.fg || !p.is_dark();
         let is_down = button.is_pointer_button_down_on();
-        let stone = if is_light { SILVER } else { IRON };
-        bevel(ui.painter(), button.rect, stone, is_down);
-        if is_lit {
-            ring(2., GREEN, 0.);
-        }
-    } else if style.code() && is_lit {
-        ring(1., p.hot, 3.);
+        let brush = super::styles::graphic::Brush {
+            painter: ui.painter(),
+            p,
+        };
+        let skin = style.skin();
+        skin.dropdown(brush, button.rect, is_light, is_down, is_lit);
     }
     let color = ui.style().interact(&button).text_color();
     let mut text_rect = button.rect.shrink2(vec2(10., 0.));
@@ -279,7 +272,10 @@ pub fn dropdown_button(ui: &mut Ui, text: &str, width: f32) -> Response {
     );
     let arrow = button.rect.right_center() - vec2(14., 0.);
     let arrow = egui::Rect::from_center_size(arrow, vec2(16., 16.));
-    let ink = if style.blocks() { color } else { p.soft };
+    let ink = match style.skin().look().detail.has_own_ink {
+        true => color,
+        false => p.soft,
+    };
     super::icons::paint(ui.painter(), arrow, "down", 16., ink);
     button
 }
@@ -324,13 +320,22 @@ pub fn slider<T: egui::emath::Numeric>(
         p,
     };
     let place = egui::Rect::from_x_y_ranges(track, rect.y_range());
-    if style.terminal_labels() {
+    if style.is_terminal() {
         super::styles::graphic::plain_slider(brush, place, x, is_lit, 0.);
     } else {
         style.skin().slider(brush, place, x, is_lit);
     }
     response.widget_info(|| egui::WidgetInfo::slider(ui.is_enabled(), new, ""));
     response
+}
+
+/// How much `word` takes in a line.
+pub fn word_width(ui: &Ui, c: &crate::config::Config, text: &str) -> f32 {
+    let font = egui::FontId::monospace(c.ui_font_size);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::WHITE);
+    galley.size().x + c.ui_font_size * 0.8
 }
 
 /// A word that can be clicked, which is how the terminal writes a button in a line.
@@ -441,7 +446,7 @@ pub fn file_row(
 /// A field of one line, as tall as a line of the style: the same in every window.
 pub fn field<'t>(ui: &Ui, text: &'t mut dyn egui::TextBuffer) -> egui::TextEdit<'t> {
     let spare = row_height(ui) - ui.text_style_height(&egui::TextStyle::Body);
-    let side = if active_style(ui).0.terminal_labels() {
+    let side = if active_style(ui).0.is_terminal() {
         4.
     } else {
         8.
@@ -473,7 +478,7 @@ fn visibility_label(visible: bool) -> &'static str {
 
 pub fn visibility_width(ui: &Ui, c: &crate::config::Config, visible: bool) -> f32 {
     let style = super::styles::active(c);
-    if style.terminal_labels() {
+    if style.is_terminal() {
         tool_width(ui, c, visibility_label(visible))
     } else {
         25. + style.icon_padding()
@@ -482,7 +487,7 @@ pub fn visibility_width(ui: &Ui, c: &crate::config::Config, visible: bool) -> f3
 
 pub fn visibility_button(ui: &mut Ui, c: &crate::config::Config, visible: bool) -> Response {
     let label = visibility_label(visible);
-    if super::styles::active(c).terminal_labels() {
+    if super::styles::active(c).is_terminal() {
         return tool_text(ui, c, label);
     }
     let (rect, button) = tool(ui, c, 25.);
@@ -602,14 +607,15 @@ pub fn icon_row(
     let highlighted = r.hovered() || r.has_focus();
     let (style, palette) = active_style(ui);
     let look = style.row_look(palette, highlighted, false, state);
+    let is_full = style.skin().look().detail.are_rows_full;
     style.paint_row(ui.painter(), rect, palette, highlighted, false, state);
     if let Some(icon) =
-        icon.filter(|_| style.has_shell() && !matches!(state, Some(Some(true) | None)))
+        icon.filter(|_| !style.is_terminal() && !matches!(state, Some(Some(true) | None)))
     {
         let center = rect.left_center() + vec2(16., 0.);
         let place = egui::Rect::from_center_size(center, egui::Vec2::splat(16.));
         let color = match ui.is_enabled() {
-            _ if style.blocks() => look.text,
+            _ if is_full => look.text,
             true => palette.soft,
             false => palette.muted,
         };
@@ -618,7 +624,7 @@ pub fn icon_row(
     let font = row_font(ui);
     let mut label_rect = rect;
     if !chord.is_empty() {
-        let color = if style.blocks() {
+        let color = if is_full {
             look.text.gamma_multiply(0.85)
         } else if highlighted && look.text != palette.fg {
             look.text
@@ -759,7 +765,7 @@ pub fn described_row(
     }
     let mut text_rect = rect;
     if default {
-        let tag = if style.terminal_labels() {
+        let tag = if style.is_terminal() {
             "[default]"
         } else {
             "default"
@@ -1257,7 +1263,7 @@ pub fn background_around(
     let style = super::styles::active(c);
     let p = crate::theme::palette(c);
     let fill = super::styles::backdrop::pane_base(c);
-    let is_drawn = c.style_decorations && style.has_shell();
+    let is_drawn = c.style_decorations && !style.is_terminal();
     let window = |rect| match is_drawn {
         true => style.skin().window(ctx, p, area, rect, fill),
         false => Shape::rect_filled(rect, 0., fill),
@@ -1290,11 +1296,14 @@ fn outside_a_round_corner_is_the_window() {
             window_opacity: opacity,
             ..Default::default()
         };
-        let Shape::Vec(shapes) = background_around(area, &[pane], 14., none, &ctx, &c) else {
+        let shape = background_around(area, &[pane], 14., none, &ctx, &c);
+        if opacity == 1. {
             // An opaque window is whole: it goes under the panes too.
-            assert_eq!(opacity, 1.);
+            assert_eq!(super::styles::backdrop::pane_base(&c).a(), 255);
+            assert!(shape.visual_bounding_rect().contains_rect(area));
             continue;
-        };
+        }
+        let Shape::Vec(shapes) = shape else { panic!() };
         let Some(Shape::Mesh(corners)) = shapes.last() else {
             panic!()
         };
@@ -1388,53 +1397,47 @@ fn every_row_family_shares_the_style_row_height() {
 pub fn dropdown(button: &Response) -> egui::Popup<'_> {
     let (style, p) = active_style_in(&button.ctx);
     let mut frame = style.popup_frame(&button.ctx.global_style(), p);
-    if !style.blocks() {
-        let line = if style.has_shell() {
-            p.strong
-        } else {
+    if !style.skin().look().detail.are_frames_whole {
+        let line = if style.is_terminal() {
             p.border
+        } else {
+            p.strong
         };
         frame = frame.stroke((1., line));
     }
-    let has_dark_ink = style.blocks();
     egui::Popup::menu(button)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .frame(frame)
-        .style(move |style: &mut egui::Style| {
-            egui::containers::menu::menu_style(style);
-            if has_dark_ink {
-                super::styles::blocks::settings_visuals(&mut style.visuals);
-            }
+        .style(move |own: &mut egui::Style| {
+            egui::containers::menu::menu_style(own);
+            style.skin().menu_visuals(&mut own.visuals, p);
         })
 }
 pub fn dropdown_spacing(ui: &mut Ui) {
     let (style, _) = active_style(ui);
-    ui.spacing_mut().item_spacing.y = if style.terminal_labels() || style.code() {
-        1.
-    } else {
-        row_height(ui) * 0.12
+    ui.spacing_mut().item_spacing.y = match style.skin().look().detail.menu_gap {
+        _ if style.is_terminal() => 1.,
+        0. => row_height(ui) * 0.12,
+        chosen => chosen,
     };
 }
 pub fn divider(ui: &mut Ui) {
-    let (_, p) = active_style(ui);
+    let (style, p) = active_style(ui);
     let (rect, _) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), row_height(ui) * 0.35),
         egui::Sense::hover(),
     );
-    if active_style(ui).0.blocks() {
-        let line = |y: f32, color| ui.painter().hline(rect.x_range(), y, (1., color));
-        line(rect.center().y, super::styles::blocks::IRON);
-        line(rect.center().y + 1., egui::Color32::WHITE);
-    } else {
-        pane_separator(ui, [rect.left_center(), rect.right_center()], p, 1.);
-    }
+    let brush = super::styles::graphic::Brush {
+        painter: ui.painter(),
+        p,
+    };
+    style.skin().divider(brush, rect);
 }
 /// The name of a group of lines, small and faded.
 pub fn group_name(ui: &mut Ui, name: &str) {
     let (style, p) = active_style(ui);
-    // The menus of Blocks are light in every theme.
-    let ink = match style.blocks() {
-        true => super::styles::blocks::INK,
+    let ink = match style.skin().look().detail.has_own_ink {
+        true => ui.visuals().text_color(),
         false => p.muted,
     };
     ui.horizontal(|ui| {

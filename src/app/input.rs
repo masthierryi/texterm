@@ -549,8 +549,7 @@ impl Texterm {
                     self.notices = Some(self.strings.need_path.clone());
                 }
             }
-            // In Code the menu is always there.
-            Action::ToggleMenu if ui::styles::active(&config).code() => return,
+            Action::ToggleMenu if ui::styles::is_menu_fixed(&config) => return,
             Action::ToggleMenu => {
                 let mode = if ui::styles::menu_mode(&config) == "always" {
                     "hidden"
@@ -560,6 +559,12 @@ impl Texterm {
                 ui::styles::set_menu_mode(&mut config, mode);
             }
             Action::CloseBuffer => self.request(Pending::CloseBuffer, ctx),
+            Action::SaveAndClose => {
+                if !self.active().dirty || self.save(self.active) {
+                    self.finish(Pending::CloseBuffer, ctx);
+                }
+                return;
+            }
             Action::CycleBuffer(back) => {
                 let n = self.buffers.len();
                 let index = if back {

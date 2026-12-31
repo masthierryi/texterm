@@ -8,8 +8,9 @@ use super::{
     fonts,
     icons::{self, SIZE},
     styles::{
-        ButtonKind, Skin,
+        ButtonKind,
         graphic::{Brush, Look, Touch, unit},
+        package::Package,
     },
     widgets,
 };
@@ -30,7 +31,7 @@ pub fn side_width(c: &Config) -> f32 {
 }
 
 /// What the style paints a piece with.
-fn brush<'a>(ui: &'a Ui, c: &Config) -> (&'static dyn Skin, Brush<'a>) {
+fn brush<'a>(ui: &'a Ui, c: &Config) -> (&'static Package, Brush<'a>) {
     let brush = Brush {
         painter: ui.painter(),
         p: theme::palette(c),
@@ -222,7 +223,7 @@ fn ascii(icon: &str) -> char {
 /// A page of a navigation column: icon and name.
 pub fn nav_row(ui: &mut Ui, c: &Config, icon: &str, label: &str, is_on: bool) -> Response {
     let p = theme::palette(c);
-    if super::styles::active(c).terminal_labels() {
+    if super::styles::active(c).is_terminal() {
         let row = widgets::row(ui, &format!("[{}] {}", ascii(icon), tr(label)), "", None);
         if is_on {
             let fill = p.accent.gamma_multiply(0.14);
@@ -339,7 +340,7 @@ pub fn segmented(
     current: usize,
     height: f32,
 ) -> Option<usize> {
-    if super::styles::active(c).terminal_labels() {
+    if super::styles::active(c).is_terminal() {
         if !ui.layout().is_horizontal() {
             // One after the other in a line, whatever the page does.
             let line = |ui: &mut Ui| segmented(ui, c, id, options, current, height);
@@ -599,7 +600,7 @@ pub fn pane_title<R>(
     );
     inside.spacing_mut().item_spacing.x = 1.;
     // At the same height as the tabs of the editor.
-    if super::styles::active(c).has_shell() {
+    if !super::styles::active(c).is_terminal() {
         let (skin, b) = brush(ui, c);
         skin.head(b, row);
     }
@@ -628,7 +629,7 @@ pub fn title_button(ui: &mut Ui, c: &Config, icon: &str, tip: &str, lit: bool) -
 /// A button of the head of a panel or of a window: an icon with a hint or, in the
 /// terminal, the word.
 pub fn head_button(ui: &mut Ui, c: &Config, icon: &str, name: &str, lit: bool) -> Response {
-    if !super::styles::active(c).terminal_labels() {
+    if !super::styles::active(c).is_terminal() {
         return title_button(ui, c, icon, tr(name), lit);
     }
     let word = match icon {

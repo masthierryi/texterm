@@ -1,0 +1,36 @@
+# The few pieces that the terminal shares with the graphical styles: the painter of the
+# terminal draws the others.
+
+[tool]
+ink = "soft"
+hover_ink = "fg"
+on_ink = "fg"
+hover = [{ fill = "hover", radius = 6 }]
+on = [{ fill = "press", radius = 6 }]
+[nav]
+ink = "fg"
+hover = [{ fill = "hover", radius = 6 }]
+on = [{ fill = { color = "accent", alpha = 0.24 }, radius = 6 }]
+[row]
+ink = "fg"
+hover = [{ fill = "press", radius = 6 }]
+[finder_row]
+rest = [{ fill = "press", radius = 6 }]
+[divider]
+rest = [{ fill = "border", size = ["full", 1] }]
+[settings_rail]
+rest = [{ fill = "frame" }]
+
+[switch]
+rest = [{ border = "muted", radius = "pill" }]
+on = [{ fill = "accent", radius = "pill" }]
+[switch_knob]
+rest = [{ fill = "soft", radius = "pill" }]
+on = [{ fill = { on = "accent" }, radius = "pill", inset = -1.6 }]
+[slider]
+rest = [{ fill = "strong", size = ["full", 2] }]
+[slider_full]
+rest = [{ fill = "hot", size = ["full", 2] }]
+[slider_knob]
+rest = [{ border = "fg", width = 1.6, radius = 5 }]
+hover = [{ border = "hot", width = 1.6, radius = 5 }]

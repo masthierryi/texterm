@@ -128,6 +128,7 @@ pub fn strip(
     let track = ui.painter().add(egui::Shape::Noop);
     widgets::take_active_tab(ui.ctx());
     let style = super::styles::active(config);
+    let detail = style.skin().look().detail;
     let height = style.tab_height(config);
     let free = ui.available_rect_before_wrap();
     let row = free.with_max_y(free.top() + height);
@@ -145,7 +146,7 @@ pub fn strip(
         let row = egui::vec2(ui.available_width(), height);
         let layout = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(row, layout, |ui| {
-            ui.spacing_mut().item_spacing.x = if style.code() { 0. } else { 3. };
+            ui.spacing_mut().item_spacing.x = detail.tab_gap;
             for (tab, (mut name, tooltip)) in tabs.iter().zip(tab_labels(tabs, root, &s.untitled)) {
                 let file = tab.path.is_some() || tab.caption.is_none();
                 if file && let Some(caption) = &tab.caption {
@@ -157,7 +158,7 @@ pub fn strip(
                 };
                 let room = tab_width
                     - 2. * ui.spacing().button_padding.x
-                    - if file && style.has_shell() {
+                    - if file && !style.is_terminal() {
                         ICON_ROOM.x + 4.
                     } else {
                         0.
@@ -175,8 +176,7 @@ pub fn strip(
                     limit -= 1;
                 }
                 name = middle_title(&name, limit);
-                // In Code a tab with changes has a dot where the close button is.
-                if tab.dirty && !(style.code() && tab.closable) {
+                if tab.dirty && !(detail.is_dot_in_close && tab.closable) {
                     name.push(' ');
                     name.push_str(&s.dirty_marker);
                 }
@@ -189,7 +189,7 @@ pub fn strip(
                     active == tab.index,
                     |ui, button| {
                         let mut button = button.min_size(egui::vec2(0., height));
-                        if file && style.has_shell() {
+                        if file && !style.is_terminal() {
                             button = button.left_text(egui::Atom::custom(icon_id, ICON_ROOM));
                         }
                         if tab.closable {
@@ -204,7 +204,7 @@ pub fn strip(
                         }
                     },
                 );
-                if file && style.has_shell() {
+                if file && !style.is_terminal() {
                     let path = tab.path.unwrap_or(Path::new("untitled.tex"));
                     let kind = super::file_icons::kind(path, false, false, false);
                     let left = response.rect.left() + ui.spacing().button_padding.x;
@@ -234,9 +234,9 @@ pub fn strip(
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     let is_hot = control.hovered();
                     let is_seen = active == tab.index || response.contains_pointer() || is_hot;
-                    if style.code() && tab.dirty && !is_hot {
+                    if detail.is_dot_in_close && tab.dirty && !is_hot {
                         ui.painter().circle_filled(center, 4., palette.fg);
-                    } else if !style.code() || is_seen {
+                    } else if !detail.is_dot_in_close || is_seen {
                         let mark = widgets::Marker::Close;
                         style.paint_marker(ui.painter(), control.rect, palette, mark, is_hot);
                     }

@@ -210,9 +210,9 @@ fn a_suggestion_waits_in_a_file_until_it_is_accepted() {
     app.open_suggestions();
     draw(&ctx, &mut app, size, vec![]);
     let said = draw(&ctx, &mut app, size, vec![]);
-    assert!(said.contains("Zé") && said.contains("main.tex ·"), "{said}");
-    draw(&ctx, &mut app, size, vec![]);
-    click_on(&ctx, &mut app, size, "Compare");
+    for expected in ["Zé", "main.tex ·", "Erro de digitação.", "1 of 1"] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
     draw(&ctx, &mut app, size, vec![]);
     click_on(&ctx, &mut app, size, "Accept");
     let expected = "O resutado da ação é claro 🙂.\r\nO resultado final.\r\n";
@@ -223,11 +223,17 @@ fn a_suggestion_waits_in_a_file_until_it_is_accepted() {
     );
     assert!(!file.exists() && !root.join("suggestions").exists());
 
-    // A file from outside cannot point outside.
+    // A file from outside cannot point outside: there is only its text, to reject.
     let outside =
         crate::suggestions::Suggestion::new("../x.tex".into(), "Eva", "a", 0..1, "b".into());
     app.compare_suggestion(outside);
-    assert!(app.notices.take().unwrap().contains("not a document"));
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    assert!(said.contains("../x.tex is not a document"), "{said}");
+    click_on(&ctx, &mut app, size, "Accept");
+    assert_eq!(app.active().rope().to_string(), expected);
+    click_on(&ctx, &mut app, size, "Skip");
+    assert!(app.diffs.views.is_empty());
 
     app.buffers[0].seed_shared_text("main").unwrap();
     app.buffers[0].move_to(2, false);
@@ -250,4 +256,184 @@ fn a_suggestion_waits_in_a_file_until_it_is_accepted() {
             .starts_with("Ei. O resultado da ação")
     );
     assert!(app.active().reviews()[0].resolved);
+}
+
+/// The name of the computer appears nowhere: without one in the settings, a window asks.
+#[test]
+fn a_suggestion_and_a_session_ask_for_a_name_first() {
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    fs::write(root.join("main.tex"), "Ação 🙂.\n").unwrap();
+    let (ctx, mut app) = bare_app(Config::default());
+    let size = vec2(1100., 700.);
+    app.home = None;
+    app.open_folder(root.clone(), false);
+    assert!(app.open_project_file(root.join("main.tex")));
+    app.suggest();
+    assert!(app.suggesting.is_none());
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    assert!(said.contains("Display name"), "{said}");
+    // Without a letter it is not a name.
+    app.naming.as_mut().unwrap().name = "🙂 ".into();
+    draw(&ctx, &mut app, size, vec![]);
+    click_on(&ctx, &mut app, size, "Continue");
+    assert!(app.naming.is_some());
+    app.naming.as_mut().unwrap().name = " Zé ".into();
+    draw(&ctx, &mut app, size, vec![]);
+    click_on(&ctx, &mut app, size, "Continue");
+    assert_eq!(app.config.display_name, "Zé");
+    assert!(app.naming.is_none() && app.suggesting.is_some());
+
+    app.suggesting = None;
+    app.join_session(ui::collaboration::Dialog::Join);
+    assert!(app.collaboration.dialog.is_some() && app.collaboration.name == "Zé");
+    app.collaboration.dialog = None;
+    app.config.display_name.clear();
+    app.join_session(ui::collaboration::Dialog::Join);
+    assert!(app.naming.take().is_some() && app.collaboration.dialog.is_none());
+    app.start_session(&ctx);
+    assert!(app.naming.is_some() && !app.collaboration.running());
+}
+
+/// What others suggested is told once, by name, and is answered one after the other in the
+/// comparison.
+#[test]
+fn the_suggestions_of_others_are_told_and_reviewed_in_the_comparison() {
+    use crate::suggestions::Suggestion;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let text = "um dois três quatro 🙂\n";
+    fs::write(root.join("main.tex"), text).unwrap();
+    let make = |author: &str, word: &str, after: &str| {
+        let at = text.find(word).unwrap();
+        let range = at..at + word.len();
+        let mut made = Suggestion::new("main.tex".into(), author, text, range, after.into());
+        made.reason = format!("Motivo de {author}");
+        crate::suggestions::add(&root, made).unwrap();
+    };
+    make("Zé", "um", "1");
+    let (ctx, mut app) = bare_app(Config {
+        display_name: "Zé".into(),
+        ..Default::default()
+    });
+    let size = vec2(1400., 900.);
+    app.home = None;
+    app.open_folder(root.clone(), false);
+    app.open_project_file(root.join("main.tex"));
+    draw(&ctx, &mut app, size, vec![]);
+    assert!(app.told.notice.is_none(), "the own one is no news");
+
+    make("Bia", "três", "3");
+    make("Ana", "dois", "2");
+    app.project.refresh().unwrap();
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    assert!(
+        said.contains("2 suggestions wait, from Ana and Bia."),
+        "{said}"
+    );
+    click_on(&ctx, &mut app, size, "Review suggestions");
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    for expected in ["Motivo de Ana", "main.tex", "1 of 3", "Reject", "Skip"] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+    assert!(!said.contains("suggestions wait"), "{said}");
+    click_on(&ctx, &mut app, size, "Accept");
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    assert!(
+        said.contains("Motivo de Bia") && said.contains("1 of 2"),
+        "{said}"
+    );
+    // An edit under the comparison makes it again.
+    app.buffers[0].replace(0..0, "ç ");
+    draw(&ctx, &mut app, size, vec![]);
+    draw(&ctx, &mut app, size, vec![]);
+    click_on(&ctx, &mut app, size, "Reject");
+    assert_eq!(app.active().rope().to_string(), "ç um 2 três quatro 🙂\n");
+    draw(&ctx, &mut app, size, vec![]);
+    let said = draw(&ctx, &mut app, size, vec![]);
+    assert!(said.contains("Motivo de Zé"), "{said}");
+    draw(&ctx, &mut app, size, vec![]);
+    click_on(&ctx, &mut app, size, "Accept");
+    assert_eq!(app.active().rope().to_string(), "ç 1 2 três quatro 🙂\n");
+    assert!(app.diffs.views.is_empty() && !root.join("suggestions").exists());
+
+    // In a session it is a thread of the margin, which closes.
+    app.buffers[0].seed_shared_text("main").unwrap();
+    let id = app.buffers[0]
+        .create_review_as(2..3, "Motivo", "Ana")
+        .unwrap();
+    app.buffers[0].suggest_review(&id, "um", "Ana").unwrap();
+    // Without a session running, the next frame would take the threads away.
+    let own = app.waiting().all.remove(0);
+    app.review(own);
+    assert!(app.diffs.views[0].about.is_some());
+    app.refuse_suggestion();
+    assert!(app.active().reviews()[0].resolved && app.diffs.views.is_empty());
+}
+
+/// `1 of 3` opens the list, which jumps and tells the files that nobody can read. What lost
+/// its words opens too, and can only be rejected; what is skipped goes on waiting.
+#[test]
+fn the_place_of_a_suggestion_opens_the_list_of_all() {
+    use crate::suggestions::Suggestion;
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let text = "um ação três 🙂\n";
+    fs::write(root.join("main.tex"), text).unwrap();
+    for (author, word) in [("Ana", "um"), ("Bia", "ação"), ("Caio", "três")] {
+        let at = text.find(word).unwrap();
+        let range = at..at + word.len();
+        let mut made = Suggestion::new("main.tex".into(), author, text, range, "é".into());
+        made.reason = format!("Motivo de {author}");
+        crate::suggestions::add(&root, made).unwrap();
+    }
+    fs::write(root.join("suggestions/eva.toml"), "not toml [").unwrap();
+    let (ctx, mut app) = bare_app(Config::default());
+    let size = vec2(1400., 900.);
+    app.home = None;
+    app.open_folder(root.clone(), false);
+    app.open_project_file(root.join("main.tex"));
+    app.buffers[0].replace(3..7, "x");
+    let seen = |app: &mut Texterm| {
+        draw(&ctx, app, size, vec![]);
+        draw(&ctx, app, size, vec![])
+    };
+    app.open_suggestions();
+    assert!(seen(&mut app).contains("Motivo de Ana"));
+    click_on(&ctx, &mut app, size, "1 of 3 (!)");
+    let said = seen(&mut app);
+    for expected in ["2. Bia · main.tex", "eva.toml could not be read."] {
+        assert!(said.contains(expected), "{expected}: {said}");
+    }
+    click_on(&ctx, &mut app, size, "2. Bia · main.tex");
+    let said = seen(&mut app);
+    assert!(said.contains("no longer in the document"), "{said}");
+    click_on(&ctx, &mut app, size, "Accept");
+    assert_eq!(app.active().rope().to_string(), "um x três 🙂\n");
+    click_on(&ctx, &mut app, size, "Reject");
+    let said = seen(&mut app);
+    assert!(
+        said.contains("Motivo de Caio") && said.contains("2 of 2 (!)"),
+        "{said}"
+    );
+    click_on(&ctx, &mut app, size, "Previous");
+    assert!(seen(&mut app).contains("Motivo de Ana"));
+    click_on(&ctx, &mut app, size, "Skip");
+    assert!(seen(&mut app).contains("Motivo de Caio"));
+    click_on(&ctx, &mut app, size, "Skip");
+    assert!(app.diffs.views.is_empty() && app.waiting().all.len() == 2);
+
+    fs::remove_file(root.join("suggestions/ana.toml")).unwrap();
+    fs::remove_file(root.join("suggestions/caio.toml")).unwrap();
+    app.open_suggestions();
+    assert!(
+        app.notices
+            .take()
+            .unwrap()
+            .contains("eva.toml could not be read.")
+    );
 }

@@ -18,6 +18,7 @@ mod ghost;
 mod input;
 mod jumps;
 mod layout;
+mod naming;
 mod outline;
 mod page_view;
 mod pdf_view;
@@ -171,6 +172,8 @@ pub struct Texterm {
     split_drag: Option<Drag>,
     pdf_bounds: Rect,
     resize_cache: ui::problems_panel::PaneCache,
+    /// What the last whole layout took.
+    layout_time: std::time::Duration,
     resize_until: Option<std::time::Instant>,
     last_viewport: egui::Vec2,
     live_strip: crate::preview::strip::Strip,
@@ -190,10 +193,11 @@ pub struct Texterm {
     extraction: Option<outline::Extraction>,
     conversion: Option<conversion::Conversion>,
     drawing: Option<drawing::Drawing>,
+    naming: Option<naming::Naming>,
     suggesting: Option<suggestions::Writing>,
-    suggestions: Option<suggestions::Listing>,
     /// The suggestion whose comparison is open.
-    reviewing: Option<crate::suggestions::Suggestion>,
+    reviewing: Option<suggestions::Waiting>,
+    told: suggestions::Told,
     versions: Option<ui::history_modal::Timeline>,
     diffs: ui::diff_view::Tabs,
     tree: Tree,
@@ -298,6 +302,7 @@ impl Texterm {
             // from the settings.
             ui::styles::load(&mut config, true);
         }
+        let notices = notices.or_else(|| ui::styles::problem(&config));
         ui::styles::backdrop::attach(context, &config);
         let recipe_watch = FileWatch::file(&crate::recipes::recipes_path(), ctx.clone());
         let notices = notices.or_else(|| {
@@ -403,6 +408,7 @@ impl Texterm {
             split_drag: None,
             pdf_bounds: Rect::NOTHING,
             resize_cache: Default::default(),
+            layout_time: Default::default(),
             resize_until: None,
             last_viewport: egui::Vec2::ZERO,
             live_strip: Default::default(),
@@ -422,9 +428,10 @@ impl Texterm {
             extraction: None,
             conversion: None,
             drawing: None,
+            naming: None,
             suggesting: None,
-            suggestions: None,
             reviewing: None,
+            told: Default::default(),
             versions: None,
             diffs: Default::default(),
             tree: Default::default(),
@@ -708,6 +715,7 @@ impl Texterm {
             return;
         }
         self.poll_files(&ctx);
+        let start = std::time::Instant::now();
         self.check_build(&ctx);
         crate::theme::set_system_light(ctx.system_theme() == Some(egui::Theme::Light));
         crate::ui::styles::apply(
@@ -739,8 +747,11 @@ impl Texterm {
         self.workspace(ui, &ctx, show_menu);
         self.track_desktop(&ctx);
         self.menu_hint(&ctx, show_menu);
+        self.watch_suggestions(&ctx);
+        self.suggestion_notice(&ctx);
         self.chrome(ui);
         self.capture_resize(ui, &ctx);
+        self.layout_time = start.elapsed();
         if !self.can_save_version() {
             self.version_label = None;
             self.versions = None;

@@ -1,9 +1,9 @@
 //! Moving and resizing a window without a frame.
 //!
 //! The idea: the edges are an invisible strip of a few points; the system does the
-//! dragging when it knows how, and we do it where it does not. While dragging, the
-//! drawing waits for the new size so as not to tremble. In: the pointer. Out: requests to
-//! the system.
+//! dragging when it knows how, and we do it where it does not. Each new size is laid out
+//! again; only where that is slow, the last drawing stays until the drag rests. In: the
+//! pointer. Out: requests to the system.
 use super::*;
 use crate::i18n::tr;
 use crate::panels::Panel;
@@ -146,6 +146,9 @@ impl WindowResize {
     }
 }
 
+/// More than this, and a frame at 60 per second has no time for the graphics card.
+const SLOW_LAYOUT: std::time::Duration = std::time::Duration::from_millis(12);
+
 /// How full is the image where egui keeps the letters, from 0 to 1.
 pub(super) fn letters_filled(ctx: &Context) -> f32 {
     ctx.fonts(|fonts| fonts.font_atlas_fill_ratio())
@@ -248,8 +251,11 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
             .and_then(|t| t.checked_duration_since(now))
         {
             ctx.request_repaint_after(wait);
-            // A menu that misses a frame closes.
+            // The kept drawing has the old size: the panels stop while what is over them
+            // follows the window, and at the end all jumps. It is only for when the layout
+            // does not fit in a frame. A menu that misses a frame closes.
             if cached_resize
+                && self.layout_time > SLOW_LAYOUT
                 && !egui::Popup::is_any_open(ctx)
                 && (changing
                     || ctx.input(|i| {

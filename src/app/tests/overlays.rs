@@ -46,6 +46,44 @@ fn what_is_over_the_panels_stays_while_the_window_changes_size() {
     }
 }
 
+/// The panels follow each size as what is over them does; the kept drawing is for when the
+/// layout is slow.
+#[test]
+fn the_panels_follow_the_window_while_it_changes_size() {
+    for style in STYLES {
+        for (cost, follows) in [(0, true), (1000, false)] {
+            let config = Config {
+                ui_style: style.into(),
+                ..Default::default()
+            };
+            let (ctx, mut app) = bare_app(config.clone());
+            let (calm_ctx, mut calm) = bare_app(config);
+            for app in [&mut app, &mut calm] {
+                app.home = None;
+                app.show_pdf = false;
+            }
+            // The first new size is always laid out.
+            for width in [1100., 1100., 1100., 1107.] {
+                draw(&ctx, &mut app, vec2(width, 700.), vec![]);
+                draw(&calm_ctx, &mut calm, vec2(width, 700.), vec![]);
+            }
+            let first = app.editor_rect;
+            for step in 2..6 {
+                app.layout_time = std::time::Duration::from_millis(cost);
+                app.resize_until =
+                    Some(std::time::Instant::now() + std::time::Duration::from_secs(9));
+                calm.resize_until = None;
+                let size = vec2(1100. + step as f32 * 7., 700.);
+                draw(&ctx, &mut app, size, vec![]);
+                draw(&calm_ctx, &mut calm, size, vec![]);
+                assert_ne!(calm.editor_rect, first, "{style} {step}");
+                let expected = if follows { calm.editor_rect } else { first };
+                assert_eq!(app.editor_rect, expected, "{style} {step}");
+            }
+        }
+    }
+}
+
 #[test]
 fn the_kept_picture_has_what_floats_over_the_panels() {
     let ctx = Context::default();

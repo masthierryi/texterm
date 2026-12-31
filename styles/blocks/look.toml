@@ -1,0 +1,153 @@
+themes = ["Blocks Night", "Blocks Day"]
+opens = "dark"
+font = "Pixelify Sans"
+
+[measures]
+radius = 0
+button_radius = 0
+gap = 4
+bar = 44
+side = 48
+tool = 32
+button = 32
+title = 28
+row = 28
+nav = 34
+tab = 32
+status = 28
+window_button = 32
+menu_gap = 0
+card = 0
+number = 4.5
+tool_icon = 0
+switch = [34, 18]
+switch_knob = [18, 18]
+slider_knob = [14, 20]
+slider_gap = 0
+
+[options]
+switch_first = false
+switch_jumps = true
+full_rows = true
+whole_frames = true
+
+# Each block has a color, one for the edges in the light and one for the ones in the shade.
+[colors]
+ink = "#1B1B1B"
+night = { color = "black", alpha = 0.588 }
+# By day the oak is paler.
+day = { dark = "none", light = "#FFDA9EBF" }
+iron = "#5C5C5C"
+iron_light = { color = "iron", mix = "white", by = 0.32 }
+iron_shade = { color = "iron", mix = "black", by = 0.42 }
+iron_hover = { color = "iron", mix = "white", by = 0.14 }
+silver = "#C7C7C7"
+silver_light = { color = "silver", mix = "white", by = 0.32 }
+silver_shade = { color = "silver", mix = "black", by = 0.42 }
+silver_hover = { color = "silver", mix = "white", by = 0.14 }
+green = "#2F872F"
+green_light = { color = "green", mix = "white", by = 0.32 }
+green_shade = { color = "green", mix = "black", by = 0.42 }
+green_hover = { color = "green", mix = "white", by = 0.14 }
+green_hover_light = { color = "green_hover", mix = "white", by = 0.32 }
+green_hover_shade = { color = "green_hover", mix = "black", by = 0.42 }
+stone = { dark = "iron", light = "silver" }
+stone_light = { color = "stone", mix = "white", by = 0.32 }
+stone_shade = { color = "stone", mix = "black", by = 0.42 }
+stone_hover = { dark = "iron_hover", light = "silver_hover" }
+stone_hover_light = { color = "stone_hover", mix = "white", by = 0.32 }
+stone_hover_shade = { color = "stone_hover", mix = "black", by = 0.42 }
+lime = "#5DD346"
+lime_light = { color = "lime", mix = "white", by = 0.32 }
+lime_shade = { color = "lime", mix = "black", by = 0.42 }
+chosen = { color = { dark = "green", light = "selection" }, solid = true }
+chosen_light = { color = "chosen", mix = "white", by = 0.32 }
+chosen_shade = { color = "chosen", mix = "black", by = 0.42 }
+pressed = { color = "selection", solid = true }
+pressed_light = { color = "pressed", mix = "white", by = 0.32 }
+pressed_shade = { color = "pressed", mix = "black", by = 0.42 }
+coal = "#464646"
+coal_light = { color = "coal", mix = "white", by = 0.32 }
+coal_shade = { color = "coal", mix = "black", by = 0.42 }
+ash = "#7D7D7D"
+ash_light = { color = "ash", mix = "white", by = 0.32 }
+ash_shade = { color = "ash", mix = "black", by = 0.42 }
+cloud = "#E0E0E0"
+cloud_light = { color = "cloud", mix = "white", by = 0.32 }
+cloud_shade = { color = "cloud", mix = "black", by = 0.42 }
+rail = "#8E8E8E"
+rail_light = { color = "rail", mix = "white", by = 0.32 }
+rail_shade = { color = "rail", mix = "black", by = 0.42 }
+page = "#B1B1B1"
+page_light = { color = "page", mix = "white", by = 0.32 }
+page_shade = { color = "page", mix = "black", by = 0.42 }
+plain = { color = "panel", solid = true }
+plain_light = { color = "plain", mix = "white", by = 0.32 }
+plain_shade = { color = "plain", mix = "black", by = 0.42 }
+high = { color = "raised", solid = true }
+high_light = { color = "high", mix = "white", by = 0.32 }
+high_shade = { color = "high", mix = "black", by = 0.42 }
+low = { color = "bg", solid = true }
+low_light = { color = "low", mix = "white", by = 0.32 }
+low_shade = { color = "low", mix = "black", by = 0.42 }
+groove = { color = { dark = "bg", light = "raised" }, solid = true }
+groove_light = { color = "groove", mix = "white", by = 0.32 }
+groove_shade = { color = "groove", mix = "black", by = 0.42 }
+slot = "#969696"
+slot_light = { color = "slot", mix = "white", by = 0.32 }
+slot_shade = { color = "slot", mix = "black", by = 0.42 }
+alarm = { color = "error", solid = true }
+alarm_light = { color = "alarm", mix = "white", by = 0.32 }
+alarm_shade = { color = "alarm", mix = "black", by = 0.42 }
+snow = "#FFFFFF"
+snow_light = { color = "snow", mix = "white", by = 0.32 }
+snow_shade = { color = "snow", mix = "black", by = 0.42 }
+
+[icons]
+name = "pixels"
+line = 1.75
+least = 20
+tinted_files = false
+
+[icon_colors]
+
+[fonts]
+"Pixelify Sans" = "assets/PixelifySans-Regular.ttf"
+
+[frames]
+button_padding = [6, 3]
+menu_margin = 6
+modal = "plain"
+modal_margin = 12
+modal_line = "iron"
+modal_line_width = 3
+window_line = "iron"
+window_line_width = 2
+field = "bg"
+field_line_width = 1
+focus_line_width = 2
+finder_field = "bg"
+finder_radius = 0
+finder_line = "iron"
+finder_line_width = 2
+menu = "silver"
+menu_line = "ink"
+menu_line_width = 2
+settings = "silver"
+settings_line = "ink"
+settings_line_width = 2
+lit = { dark = "green", light = "selection" }
+menu_name = { color = "panel", alpha = 0.48 }
+menu_name_line = "ink"
+
+# The menus and the settings have dark letters over stone, in every theme.
+[own]
+text = "ink"
+weak = "#424242"
+field = "#DCDCDC"
+faint = "silver"
+link = "#1C477D"
+chosen = "#8FBD81"
+control = "silver"
+button = "#D9D9D9"
+line = "iron"

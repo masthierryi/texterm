@@ -1,4 +1,4 @@
-//! Finds the programs the person installs: Pandoc, Typst and PDF engines.
+//! Finds the programs the person installs: Pandoc, Typst, PDF engines and editors of TikZ.
 //!
 //! A program opened before the installer finished has the old PATH, and on a Mac an
 //! application never gets the one of the terminal; that is why the usual folders count
@@ -8,28 +8,52 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The editors of TikZ, in the order they are looked for.
+const DRAWING: [&str; 4] = ["tikzit", "qtikz", "ktikz", "TikzEdt"];
+
 /// `chosen` is what the settings say: a program, its folder or nothing.
 pub fn find(name: &str, chosen: &str) -> Option<PathBuf> {
-    let file = format!("{name}{}", env::consts::EXE_SUFFIX);
-    let chosen = chosen.trim();
+    first(&[name], chosen)
+}
+
+/// The program that opens a drawing. A name alone, such as `inkscape`, is looked for too.
+pub fn drawing(chosen: &str) -> Option<PathBuf> {
+    let name = unquoted(chosen);
+    let name = name.strip_suffix(env::consts::EXE_SUFFIX).unwrap_or(name);
+    let is_name = !name.is_empty() && !name.contains(['/', '\\']);
+    first(&DRAWING, chosen).or_else(|| is_name.then(|| first(&[name], ""))?)
+}
+
+/// "Copy as path" of Windows puts quotes around it.
+fn unquoted(path: &str) -> &str {
+    path.trim().trim_matches('"').trim()
+}
+
+fn first(names: &[&str], chosen: &str) -> Option<PathBuf> {
+    let file = |name: &str| format!("{name}{}", env::consts::EXE_SUFFIX);
+    let chosen = unquoted(chosen);
     if !chosen.is_empty() {
         let chosen = Path::new(chosen);
-        return [chosen.to_owned(), chosen.join(&file)]
-            .into_iter()
+        let inside = names.iter().map(|name| chosen.join(file(name)));
+        return std::iter::once(chosen.to_owned())
+            .chain(inside)
             .find(|path| runs(path));
     }
-    let on_path = env::var_os("PATH").unwrap_or_default();
-    let on_path: Vec<_> = env::split_paths(&on_path).collect();
-    let find = |folders: Vec<PathBuf>| {
+    let find = |folders: &[PathBuf], name: &str| {
+        let folders = folders.iter().filter(|folder| folder.is_absolute());
         folders
-            .into_iter()
-            .filter(|folder| folder.is_absolute())
-            .map(|folder| folder.join(&file))
+            .map(|folder| folder.join(file(name)))
             .find(|path| runs(path))
     };
-    find(on_path)
-        .or_else(|| find(usual_folders(name)))
-        .or_else(|| find(new_path()))
+    let on_path = env::var_os("PATH").unwrap_or_default();
+    let on_path: Vec<_> = env::split_paths(&on_path).collect();
+    names
+        .iter()
+        .find_map(|name| find(&on_path, name).or_else(|| find(&usual_folders(name), name)))
+        .or_else(|| {
+            let new_path = new_path();
+            names.iter().find_map(|name| find(&new_path, name))
+        })
 }
 
 fn runs(path: &Path) -> bool {
@@ -59,8 +83,14 @@ fn usual_folders(name: &str) -> Vec<PathBuf> {
         }
         add("ProgramData", &["chocolatey\\bin", "scoop\\shims"]);
         add("USERPROFILE", &["scoop\\shims", ".cargo\\bin"]);
+        // TikZiT comes in a ZIP, and its page suggests this folder.
+        folders.extend([
+            format!("C:\\{name}").into(),
+            format!("C:\\{name}\\bin").into(),
+        ]);
     } else {
         add("HOME", &[".local/bin", ".cargo/bin", "bin"]);
+        folders.push(format!("/Applications/{name}.app/Contents/MacOS").into());
         for folder in [
             "/opt/homebrew/bin",
             "/usr/local/bin",
@@ -147,4 +177,29 @@ fn a_chosen_program_comes_first() {
     }
     assert!(find("texterm-missing-program", "").is_none());
     assert!(find("sh", "").is_some());
+}
+
+/// A drawing opens in a pasted path, in a folder or by the name of the program.
+#[test]
+fn a_drawing_program_is_a_path_a_folder_or_a_name() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder
+        .path()
+        .join(format!("tikzit{}", env::consts::EXE_SUFFIX));
+    std::fs::write(&program, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    for chosen in [
+        format!("\"{}\" ", program.display()),
+        folder.path().display().to_string(),
+    ] {
+        assert_eq!(drawing(&chosen).as_ref(), Some(&program), "{chosen}");
+    }
+    assert!(drawing(if cfg!(windows) { "cmd.exe" } else { "sh" }).is_some());
+    for missing in ["texterm-missing", "/no/such/ação 🙂"] {
+        assert_eq!(drawing(missing), None, "{missing}");
+    }
 }

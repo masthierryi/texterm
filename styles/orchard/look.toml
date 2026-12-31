@@ -1,0 +1,60 @@
+themes = ["Orchard Dark", "Orchard Light"]
+opens = "dark"
+font = "Tela"
+
+[measures]
+radius = 14
+button_radius = 9
+gap = 10
+bar = 56
+side = 52
+tool = 36
+button = 32
+title = 28
+row = 28
+nav = 34
+tab = 42
+status = 28
+window_button = 32
+menu_gap = 0
+tool_icon = 0
+switch = [36, 21]
+switch_knob = [17, 17]
+
+[options]
+switch_first = false
+
+[colors]
+press = { color = "fg", alpha = 0.12 }
+hover = { color = "fg", alpha = 0.07 }
+# White over the light behind the window, more or less of it.
+glass = { dark = { color = "white", alpha = 0.173 }, light = { color = "white", alpha = 0.745 } }
+faint = { color = "glass", alpha = 0.55 }
+edge = { color = "glass", alpha = 0.8 }
+solid = { color = "bg", mix = "white", by = 0.2, solid = true }
+raised_piece = { dark = "solid", light = "white" }
+violet = { dark = { color = "frame", mix = "#965CF6", by = 0.36 }, light = { color = "frame", mix = "#965CF6", by = 0.42 } }
+sky = { dark = { color = "frame", mix = "#408CFF", by = 0.36 }, light = { color = "frame", mix = "#408CFF", by = 0.42 } }
+rose = { dark = { color = "frame", mix = "#FF78A8", by = 0.36 }, light = { color = "frame", mix = "#FF78A8", by = 0.42 } }
+teal = { dark = { color = "frame", mix = "#30C4C8", by = 0.36 }, light = { color = "frame", mix = "#30C4C8", by = 0.42 } }
+
+[icons]
+name = "tiles"
+line = 1.9
+tinted_files = false
+plain_bars = true
+
+[icon_colors]
+
+[frames]
+button_padding = [10, 4]
+menu_margin = 6
+modal = "panel"
+modal_margin = 20
+window_line = "strong"
+field = "bg"
+field_line_width = 1
+focus_line_width = 2
+finder_field = "none"
+finder_radius = 0
+finder_line_width = 0

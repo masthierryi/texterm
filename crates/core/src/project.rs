@@ -396,13 +396,18 @@ impl Project {
                 p.extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("bib"))
             };
+            let folder = root.join(crate::suggestions::FOLDER);
+            let suggestion = move |p: &Path| p.starts_with(&folder);
             let watch = FileWatch::folder(
                 root,
                 notify::RecursiveMode::Recursive,
                 ctx.clone(),
                 move |event| match event.kind {
                     EventKind::Modify(ModifyKind::Name(_)) => true,
-                    EventKind::Modify(_) => event.paths.iter().any(|p| tex(p) || bibliography(p)),
+                    EventKind::Modify(_) => {
+                        let is_ours = |p: &PathBuf| tex(p) || bibliography(p) || suggestion(p);
+                        event.paths.iter().any(is_ours)
+                    }
                     _ => true,
                 },
             );

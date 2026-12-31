@@ -1,0 +1,48 @@
+# Where things are.
+tools = "side"               # or "bottom": a row under the panes, with the state of the document
+sides = [0.0, 0.0]           # with the tools at the bottom, how much is seen beside the panes
+problems = "dock"            # or "float": a log over the panes
+underline_problems = true
+file_actions = "tabs"        # or "bars"
+search_tool = true
+menu = "fixed"               # or "shown", or "chosen": as the person chose
+menu_below = false
+pdf_bar = "bottom"
+window_buttons = "own"       # or "symbols" or "mac"
+window_buttons_side = "right"
+chat_width = 340
+pdf_share = 0.5
+
+# Each slot shows the first of its items that fits: `from` is the width of the window that it
+# needs, `width` the most it takes, and with `yields` the open menu does not count as room.
+[bar]
+start = [{ item = "menu", width = 416 }]
+center = [{ item = "project_search", width = 600 }]
+end = ["file_actions", "chat", "ai", "pdf", "tree", "problems"]
+
+[settings]
+size = [1160, 750]
+margin = 24
+pad = 12
+footer = 14
+inset = 0
+gap = 0
+stacked = true
+search_bar = true
+
+[finder]
+top = 6
+air = 4
+plain = true
+
+[tree]
+tight = true
+bare_folders = true
+tools_below = false
+plain_mark = false
+veil = 0
+
+[tabs]
+gap = 0
+small = true
+dot_in_close = true

@@ -79,7 +79,10 @@ pub fn resolve(c: &Config) -> IconStyle {
         "symbols" => IconStyle::Symbols,
         name => match icons::SETS.iter().find(|(known, _)| *known == name) {
             Some((_, set)) => IconStyle::Drawn(*set),
-            None => super::styles::active(c).icon_style(),
+            None => match super::styles::icon_set(name) {
+                Some(set) => IconStyle::Drawn(set),
+                None => super::styles::active(c).icon_style(),
+            },
         },
     }
 }
@@ -154,7 +157,7 @@ pub fn width(painter: &Painter, style: IconStyle, s: &Strings, font: &FontId) ->
             .size()
             .x
             .max(16.),
-        IconStyle::Drawn(icons::Set::Pixels) => 20.,
+        IconStyle::Drawn(icons::Set::Own(pack)) => pack.least.max(16.),
         IconStyle::Drawn(_) | IconStyle::Symbols => 16.,
     }
 }
@@ -205,11 +208,11 @@ pub fn paint(
         }
         IconStyle::Drawn(set) => {
             // The shape says the kind; color is left for what changes, as Git.
-            let ink = if set == icons::Set::Tinted {
-                color
-            } else {
-                p.soft
+            let is_tinted = match set {
+                icons::Set::Own(pack) => pack.is_tinted,
+                _ => set == icons::Set::Tinted,
             };
+            let ink = if is_tinted { color } else { p.soft };
             let half = width(painter, style, s, font) / 2.;
             let place = Rect::from_center_size(left + vec2(half, 0.), vec2(16., 16.));
             icons::paint(painter, place, drawing(kind), 16., ink);
@@ -281,7 +284,7 @@ fn extensions_map_to_icon_kinds_and_every_style_draws() {
         for style in [
             resolve(&modern),
             IconStyle::Drawn(icons::Set::Tinted),
-            IconStyle::Drawn(icons::Set::Pixels),
+            IconStyle::Drawn(super::styles::icon_set("pixels").unwrap()),
             IconStyle::Ascii,
             IconStyle::Symbols,
         ] {

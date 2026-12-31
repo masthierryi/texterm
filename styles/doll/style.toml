@@ -1,0 +1,7 @@
+format = 1
+id = "doll"
+name = "Doll"
+version = "1.0"
+authors = ["Texterm"]
+about = "A toy box: glossy plastic, lace, ribbons and hearts"
+base = "code"

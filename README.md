@@ -55,7 +55,7 @@
 | Real-time collab (self-hosted/CRDT) | ✅ | — | ◐ Live Share | ◐ |
 | Zero-install / cloud collab | — | — | ◐ | ✅ |
 | Git + local history | ✅ | — | ✅ | ◐ paid |
-| Vim + TUI/Modern GUI | ✅ | — | ◐ | ◐ |
+| Vim + TUI/graphical styles | ✅ | — | ◐ | ◐ |
 | Deep customization (TOML/Rust) | ✅ | ◐ | ✅ | ◐ |
 | Track changes / WYSIWYG | ◐ / — | — | ◐ / — | ✅ / ✅ |
 | Maturity / platforms | Win/Linux tested; macOS exp. | Win/Mac/Linux | Win/Mac/Linux | Web |
@@ -90,10 +90,7 @@ Keeps project directories clean by isolating all auxiliary artifacts  inside `%L
 
 ## It is yours
 
-Styles for ricers, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [build an interface of your own](CUSTOMIZING.md). 
-
-> [!WARNING]
-> Styles may recieve a refactoring: I'm thinking on putting styles as downloadable zips in another repo, sou you don't need to recompile and the binary doesn't grow. 
+Styles for ricers, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [install a style or build your own](RICING.md) without compiling: each one is a ZIP of text files, imported in Settings.
 
 ![Changing the style](assets/screenshots/styles.gif)
 
@@ -106,7 +103,8 @@ Styles for ricers, more than thirty color themes, Vim or standard keys, panels o
 - **AI, only if you want it**: off by default, with a local model or your own key. It never writes in the document by itself (No O-auth yet).
 - **Word, LibreOffice and HTML**, in and out, with Pandoc.
 
-The whole list, with the limits of each part, is in [Features](docs/en/features.md).
+The whole list, with the limits of each part, is in [Features](docs/en/features.md), and
+[every command](docs/en/commands.md) says how to open it and whether it goes online.
 
 ## Private from the start
 

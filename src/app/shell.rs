@@ -1,25 +1,20 @@
 //! The bar on top, the bar of icons and the status line of the graphical interface: what
 //! each shows now. The pieces are in `ui::shell`.
 //!
-//! From left to right: the symbol (menu), the project, the file and Git; in the middle,
-//! the working mode; at the right, the search, compiling on save, the recipe, compiling,
-//! the panels of the right and the settings. In a narrow window they disappear from the
-//! outside in, in the order of the constants. Blocks and Code arrange these things in
-//! another way: what is theirs is in the files of the same name.
-pub(super) mod blocks;
-mod code;
+//! What is in the bar on top, in which order and from which width, says the `Places` of the
+//! style; `piece` draws each one. The tools go at the left or, in `below.rs`, under the
+//! panes, and the problems in a panel or, in `log.rs`, over the panes. `file.rs` has what
+//! goes with the tabs, and `lines.rs` counts the project.
+mod below;
+mod file;
+mod lines;
+mod log;
 use super::*;
 use crate::panels::Panel;
 use ui::{
     shell::{self, Tool},
-    styles::graphic::{Bar, Brush, unit},
+    styles::graphic::{Bar, Brush, Item, Piece, Slots, unit},
 };
-
-/// The width of the window from which each piece fits.
-const ROOM_FOR_SEARCH: f32 = 1080.;
-const ROOM_FOR_RECIPE: f32 = 980.;
-const ROOM_FOR_MODES: f32 = 760.;
-const ROOM_FOR_EXTRAS: f32 = 560.;
 
 /// What was clicked in the bar on top.
 #[derive(Default)]
@@ -82,8 +77,8 @@ impl Texterm {
         }
     }
 
-    /// Lays out everything around the panels. In Blocks, gives back where the gauges go,
-    /// which are painted over the panels.
+    /// Lays out everything around the panels. With the tools below, gives back
+    /// where the gauges go, which are painted over the panels.
     pub(super) fn shell(&mut self, ui: &mut Ui, show_menu: bool) -> Option<Rect> {
         let config = self.seen_config();
         let bar = |panel: egui::Panel, size: f32| {
@@ -95,7 +90,7 @@ impl Texterm {
         };
         let style = ui::styles::active(&config);
         let skin = style.skin();
-        let is_stone = style.blocks();
+        let place = &skin.look().place;
         let p = crate::theme::palette(&config);
         let paint = |ui: &Ui, which: Bar| {
             let painter = ui.painter();
@@ -108,8 +103,7 @@ impl Texterm {
         let height = shell::toolbar_height(&config);
         if self.sees(Panel::Menu) {
             // Keep document controls on their own line when the menu would crowd them.
-            let separate = !style.code() && skin.look().gap > 0.;
-            self.menu_below &= separate;
+            self.menu_below &= place.can_menu_go_below;
             let extra = match show_menu && self.menu_below {
                 true => style.row_height(&config) + 4.,
                 false => 0.,
@@ -120,9 +114,7 @@ impl Texterm {
                     .max_rect()
                     .split_top_bottom_at_y(ui.max_rect().top() + height);
                 let inside = |rect: Rect| egui::UiBuilder::new().max_rect(rect);
-                ui.scope_builder(inside(line), |ui| {
-                    self.main_toolbar(ui, show_menu, separate)
-                });
+                ui.scope_builder(inside(line), |ui| self.main_toolbar(ui, show_menu));
                 if extra > 0. && self.menu_below {
                     ui.scope_builder(inside(menu), |ui| self.menu(ui));
                     if !self.menu_open
@@ -135,8 +127,8 @@ impl Texterm {
             });
         }
         let is_typing_command = config.editor_mode == "vim" && self.vim.mode == VimMode::Command;
-        if is_stone {
-            return self.blocks_room(ui, &config, is_typing_command);
+        if place.are_tools_below {
+            return self.tools_below(ui, &config, is_typing_command);
         }
         if config.show_status_bar || is_typing_command {
             let height = unit(&config, skin.look().status);
@@ -176,11 +168,15 @@ impl Texterm {
             let label = action.label(s);
             Some(Tool::new(icon, label, action, is_open))
         };
-        let is_code = style.code();
-        let sheets = if is_code { "copy" } else { "folder" };
+        let place = &style.skin().look().place;
+        // Beside a search, the tree is one more way to a file.
+        let sheets = match place.is_search_a_tool {
+            true => "copy",
+            false => "folder",
+        };
         let tree = Tool::new(sheets, &s.tree, Action::Tree, c.show_project_tree);
         let mut top = vec![Some(tree)];
-        if is_code {
+        if place.is_search_a_tool {
             top.push(button("search", Action::Quick, self.finder.is_some()));
         }
         if c.has(Module::Outline) {
@@ -240,14 +236,14 @@ impl Texterm {
             self.settings.is_some(),
         ));
         let tip = |action, label: &str| self.tip(action, label);
-        if style.blocks() {
+        if place.are_tools_below {
             top.append(&mut bottom);
             return shell::inventory(ui, c, &top, tip);
         }
         shell::side_bar(ui, c, &top, &bottom, tip)
     }
 
-    fn main_toolbar(&mut self, ui: &mut Ui, show_menu: bool, separate: bool) {
+    fn main_toolbar(&mut self, ui: &mut Ui, show_menu: bool) {
         let bar = ui.max_rect();
         // What has no button moves the window, as a title bar does.
         let drag = ui.interact(bar, "toolbar_drag".into(), egui::Sense::click_and_drag());
@@ -259,15 +255,8 @@ impl Texterm {
             ui.ctx()
                 .send_viewport_cmd(ViewportCommand::Maximized(!is_maximized));
         }
-        let style = ui::styles::active(&self.config);
         let mut asked = Asked::default();
-        if style.code() {
-            self.code_toolbar(ui, show_menu, &mut asked);
-        } else if style.blocks() {
-            self.blocks_toolbar(ui, show_menu, separate, &mut asked);
-        } else {
-            self.usual_toolbar(ui, show_menu, separate, &mut asked);
-        }
+        self.arrange(ui, show_menu, &mut asked);
         if let Some(action) = asked.action {
             self.toolbar_action(action, ui.ctx());
         }
@@ -280,71 +269,151 @@ impl Texterm {
         }
     }
 
-    fn usual_toolbar(&mut self, ui: &mut Ui, show_menu: bool, separate: bool, asked: &mut Asked) {
-        let bar = ui.max_rect();
+    /// Whether the command of a piece is awake and makes sense for the open file.
+    fn has_piece(&self, piece: Piece) -> bool {
         let c = &self.config;
-        let simple = ui::styles::active(c).skin().look().gap > 0.;
-        let scale = if simple { c.ui_font_size / 13. } else { 1. };
-        let width = bar.width() / scale;
-        let document = self.active().kind == BufferKind::Document;
-        let right_edge = right_side(ui, c, |ui| {
-            let panels = !self.sees(Panel::LeftBar) && (!simple || width > ROOM_FOR_MODES);
-            if panels {
-                let open = self.settings.is_some();
-                self.bar_button(ui, "settings", Action::Settings, open, asked);
-            }
-            self.panel_buttons(ui, panels, panels, asked);
-            ui.add_space(4.);
-            if !simple || document {
-                let threshold = if simple { 1150. } else { ROOM_FOR_RECIPE };
-                let named = width > threshold && (!simple || !show_menu);
-                let recipe = (width > ROOM_FOR_EXTRAS).then_some(named);
-                if document {
-                    self.toolbar_mode(ui, width, asked);
-                }
-                let compiles = self.shows_compile();
-                if compiles && simple && Action::DraftRun.fits(self.format()) && width > 560. {
-                    ui.add_enabled_ui(self.build.is_none() && self.can_compile(), |ui| {
-                        self.bar_button(ui, "draft", Action::DraftRun, false, asked);
-                    });
-                }
-                self.compile_button(ui, width < 480., recipe, asked);
-                if compiles && recipe.is_some() && (!simple || width > 900.) {
-                    self.save_and_compile_button(ui, asked);
-                }
-            }
-            if simple && (show_menu || width <= 660.) {
-                return;
-            }
-            if width > ROOM_FOR_SEARCH {
-                ui.add_space(4.);
-                self.finder_box(ui, 210., asked);
-            } else {
-                self.bar_button(ui, "search", Action::Quick, self.finder.is_some(), asked);
+        let is_document = self.active().kind == BufferKind::Document;
+        let compiles = (is_document || self.build.is_some()) && self.shows_compile();
+        let tools_hidden = !self.sees(Panel::LeftBar);
+        match piece {
+            Piece::CompileOnSave | Piece::Recipe | Piece::RecipeArrow => compiles,
+            Piece::Compile | Piece::CompileIcon => compiles,
+            Piece::Draft => compiles && Action::DraftRun.fits(self.format()),
+            Piece::Modes | Piece::FastIcon => is_document && c.has(Module::Fast),
+            Piece::Ai => tools_hidden && c.has(Module::Ai),
+            Piece::Pdf => tools_hidden && c.has(Module::Pdf),
+            Piece::Settings => tools_hidden,
+            Piece::Chat => self.collaboration.running() || self.collaboration.guest(),
+            Piece::FileActions => !c.enable_editor_tabs || !self.sees(Panel::Tabs),
+            _ => true,
+        }
+    }
+
+    /// Shows the items of the bar: the ones at the right first, then the menu and what is
+    /// at the left, and in the middle what still fits.
+    fn arrange(&mut self, ui: &mut Ui, show_menu: bool, asked: &mut Asked) {
+        let bar = ui.max_rect();
+        let c = self.config.clone();
+        let place = &ui::styles::active(&c).skin().look().place;
+        let scale = 13. / c.ui_font_size;
+        let width = bar.width() * scale;
+        // What yields has to fit beside the names of the menus.
+        let beside = match show_menu {
+            true => width - ui::menu_bar::width(ui, &self.strings) * scale,
+            false => width,
+        };
+        let fitting = |slots: Slots| -> Vec<Item> {
+            let fits = |item: &&Item| {
+                let width = if item.yields { beside } else { width };
+                width > item.from || item.from == 0.
+            };
+            let chosen = slots.iter().filter_map(|slot| slot.iter().find(fits));
+            chosen.copied().collect()
+        };
+        let end = fitting(place.end);
+        // Stop covers the arrow of the recipe.
+        let merges = self.build.is_some() && end.iter().any(|i| i.piece == Piece::RecipeArrow);
+        let right_edge = right_side(ui, &c, |ui| {
+            for item in end.iter().rev() {
+                self.piece(ui, item, merges, asked);
             }
         });
         let room = bar.with_max_x(right_edge - 8.);
-        left_side(ui, &c.clone(), room, |ui| {
-            if self.menu_button(ui, show_menu, separate, f32::INFINITY) {
-                return;
-            }
-            if !simple {
-                asked.action = asked.action.or(self.project_name(ui));
+        let left_edge = left_side(ui, &c, room, |ui| {
+            for item in fitting(place.start) {
+                if item.piece == Piece::Menu {
+                    let most = match item.width {
+                        0. => f32::INFINITY,
+                        width => width * c.ui_font_size / 13.,
+                    };
+                    self.menu_button(ui, show_menu, place.can_menu_go_below, most);
+                } else {
+                    self.piece(ui, &item, merges, asked);
+                }
             }
         });
+        let free = Rect::from_x_y_ranges(left_edge + 8.0..=right_edge - 8., bar.y_range());
+        for item in fitting(place.center) {
+            if item.piece == Piece::ProjectSearch {
+                self.project_search(ui, free, item.width, asked);
+                continue;
+            }
+            let field = free.width().min(item.width);
+            if field > 80. {
+                let x = (bar.center().x - field / 2.).clamp(free.left(), free.right() - field);
+                let place = Rect::from_min_size(pos2(x, bar.top()), vec2(field, bar.height()));
+                let item = item.wide(field);
+                in_line(ui, place, |ui| self.piece(ui, &item, merges, asked));
+            }
+        }
     }
 
-    fn toolbar_mode(&self, ui: &mut Ui, width: f32, asked: &mut Asked) {
-        if !self.config.has(Module::Fast) {
+    fn piece(&self, ui: &mut Ui, item: &Item, merges: bool, asked: &mut Asked) {
+        if !self.has_piece(item.piece) {
             return;
         }
-        if width > 480. {
-            self.mode_switch(ui, asked);
-        } else {
-            let action = Action::TogglePreview;
-            ui.add_enabled_ui(action.fits(self.format()), |ui| {
-                self.bar_button(ui, "eye", action, self.is_fast(), asked);
-            });
+        let c = &self.config;
+        let icon = |usual| {
+            if item.icon.is_empty() {
+                usual
+            } else {
+                item.icon
+            }
+        };
+        let mut open = |ui: &mut Ui, usual, action: Action, is_open| {
+            self.bar_button(ui, icon(usual), action, is_open, asked);
+        };
+        match item.piece {
+            // They have places of their own.
+            Piece::Menu | Piece::ProjectSearch => {}
+            Piece::Gap => ui.add_space(4.),
+            Piece::Project => asked.action = asked.action.or(self.project_name(ui)),
+            Piece::Search => open(ui, "search", Action::Quick, self.finder.is_some()),
+            Piece::SearchBox => self.finder_box(ui, item.width, asked),
+            Piece::CompileOnSave => {
+                let is_on = c.auto_compile_on_save;
+                ui.add_enabled_ui(self.can_compile(), |ui| {
+                    open(ui, "bolt", Action::CompileOnSave, is_on);
+                });
+            }
+            Piece::RecipeArrow if merges => {}
+            Piece::Recipe | Piece::RecipeArrow => {
+                self.recipe_button(ui, item.piece == Piece::Recipe, asked);
+            }
+            Piece::Compile => self.compile_button(ui, false, merges, asked),
+            Piece::CompileIcon => self.compile_button(ui, true, false, asked),
+            Piece::Draft => {
+                ui.add_enabled_ui(self.build.is_none() && self.can_compile(), |ui| {
+                    open(ui, "draft", Action::DraftRun, false);
+                });
+            }
+            Piece::Modes => self.mode_switch(ui, unit(c, 32.), asked),
+            Piece::FastIcon => {
+                let action = Action::TogglePreview;
+                ui.add_enabled_ui(action.fits(self.format()), |ui| {
+                    open(ui, "eye", action, self.is_fast());
+                });
+            }
+            Piece::Chat => {
+                // It is not a command: the conversation of the session has no shortcut.
+                let is_open = self.session_chat.open;
+                let chat = shell::icon_button(ui, c, icon("chat"), tr("Session chat"), is_open);
+                if self.collaboration.unread() + self.session_chat.unread_news > 0 {
+                    shell::alert_dot(ui, &chat, crate::theme::palette(c).accent, c);
+                }
+                asked.talk = chat.clicked();
+            }
+            Piece::Ai => {
+                let is_open = self.chat.as_ref().is_some_and(|chat| chat.open);
+                open(ui, "ai", Action::Ai, is_open);
+            }
+            Piece::Pdf => open(ui, "panel_right", Action::TogglePdf, self.show_pdf),
+            Piece::Settings => open(ui, "settings", Action::Settings, self.settings.is_some()),
+            Piece::Tree => open(ui, "panel_left", Action::Tree, c.show_project_tree),
+            Piece::Problems => {
+                open(ui, "panel_bottom", Action::Problems, c.show_problems_panel);
+            }
+            Piece::FileActions => self.file_actions(ui, asked),
         }
     }
 
@@ -362,27 +431,6 @@ impl Texterm {
         }
     }
 
-    /// The PDF, the assistant and, in a session, the conversation.
-    fn panel_buttons(&self, ui: &mut Ui, has_pdf: bool, has_ai: bool, asked: &mut Asked) {
-        let c = &self.config;
-        if c.has(Module::Pdf) && has_pdf {
-            self.bar_button(ui, "panel_right", Action::TogglePdf, self.show_pdf, asked);
-        }
-        if c.has(Module::Ai) && has_ai {
-            let is_open = self.chat.as_ref().is_some_and(|chat| chat.open);
-            self.bar_button(ui, "ai", Action::Ai, is_open, asked);
-        }
-        if self.collaboration.running() || self.collaboration.guest() {
-            // It is not a command: the conversation of the session has no shortcut.
-            let is_open = self.session_chat.open;
-            let chat = shell::icon_button(ui, c, "chat", tr("Session chat"), is_open);
-            if self.collaboration.unread() + self.session_chat.unread_news > 0 {
-                shell::alert_dot(ui, &chat, crate::theme::palette(c).accent, c);
-            }
-            asked.talk = chat.clicked();
-        }
-    }
-
     fn can_compile(&self) -> bool {
         self.active().kind == BufferKind::Document && self.format().compiles()
     }
@@ -393,11 +441,8 @@ impl Texterm {
         !self.is_fast() || self.build.is_some()
     }
 
-    /// `is_small` leaves only the icon.
-    fn compile_button(&self, ui: &mut Ui, is_small: bool, recipe: Option<bool>, asked: &mut Asked) {
-        if !self.shows_compile() {
-            return;
-        }
+    /// `is_small` leaves only the icon, and `merges` covers the arrow of the recipe.
+    fn compile_button(&self, ui: &mut Ui, is_small: bool, merges: bool, asked: &mut Asked) {
         let is_running = self.build.is_some();
         let label = tr(if is_running { "Stop" } else { "Compile" });
         let tip = match is_running {
@@ -405,21 +450,15 @@ impl Texterm {
             false => self.tip(Action::Compile, &self.strings.compile),
         };
         let c = &self.config;
-        let merge = is_running && recipe == Some(false);
         let button = ui.add_enabled_ui(self.can_compile() || is_running, |ui| match is_small {
             true => {
                 let icon = if is_running { "stop" } else { "play" };
                 shell::icon_button(ui, c, icon, &tip, is_running)
             }
-            false => shell::run_button(ui, c, label, &tip, is_running, merge),
+            false => shell::run_button(ui, c, label, &tip, is_running, merges),
         });
         if button.inner.clicked() {
             asked.action = Some(Action::Compile);
-        }
-        if let Some(named) = recipe
-            && !merge
-        {
-            self.recipe_button(ui, named, asked);
         }
     }
 
@@ -436,13 +475,6 @@ impl Texterm {
             let (action, way, _) = ui::status_bar::recipe_menu(&names, s, c, false, format);
             asked.action = asked.action.or(action);
             asked.way = way;
-        });
-    }
-
-    fn save_and_compile_button(&self, ui: &mut Ui, asked: &mut Asked) {
-        let is_on = self.config.auto_compile_on_save;
-        ui.add_enabled_ui(self.can_compile(), |ui| {
-            self.bar_button(ui, "bolt", Action::CompileOnSave, is_on, asked);
         });
     }
 
@@ -501,7 +533,7 @@ impl Texterm {
     }
 
     /// The code or Fast Mode.
-    fn mode_switch(&self, ui: &mut Ui, asked: &mut Asked) {
+    fn mode_switch(&self, ui: &mut Ui, height: f32, asked: &mut Asked) {
         let c = &self.config;
         if !c.has(Module::Fast) {
             return;
@@ -517,7 +549,7 @@ impl Texterm {
         let is_possible = action.fits(self.format());
         let picked = ui.add_enabled_ui(is_possible, |ui| {
             let now = usize::from(self.is_fast());
-            shell::segmented(ui, c, "modes", &modes, now, unit(c, 32.))
+            shell::segmented(ui, c, "modes", &modes, now, height)
         });
         if !is_possible {
             let why = action.misfit(self.format());
@@ -531,7 +563,8 @@ impl Texterm {
     fn project_name(&self, ui: &mut Ui) -> Option<Action> {
         let c = &self.config;
         let s = &self.strings;
-        if c.show_project_tree && self.sees(Panel::Tree) {
+        let is_in_tree = c.show_project_tree && self.sees(Panel::Tree);
+        if is_in_tree || ui.available_width() < unit(c, 90.) {
             return None;
         }
         let root = self.project.project_root.as_deref();
@@ -686,11 +719,7 @@ impl Texterm {
                 ui.set_clip_rect(ui.clip_rect().intersect(ui.max_rect()));
                 ui.add_space(12.);
                 if is_vim && self.vim.mode == VimMode::Command {
-                    let prompt = if self.vim.searching {
-                        &s.search_prompt
-                    } else {
-                        &s.command_prompt
-                    };
+                    let prompt = self.vim.prompt();
                     let text = format!("{prompt}{}", self.vim.command);
                     ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                     return;
@@ -720,8 +749,8 @@ impl Texterm {
                     }
                     ui.add_space(8.);
                 }
-                // Code has the recipe here; the path is over the text.
-                if style.code() {
+                // With the path over the text, the recipe is here.
+                if style.skin().look().place.is_file_with_tabs {
                     let format = self.format();
                     let compiles = self.can_compile() && self.shows_compile();
                     if compiles && ui.available_width() > 160. {

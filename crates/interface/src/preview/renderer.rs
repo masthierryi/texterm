@@ -37,6 +37,12 @@ use std::{
     sync::{Arc, LazyLock, mpsc},
 };
 
+/// How much larger than the text a formula is. The letters of STIX are 0.47 high and the ones
+/// of the editor 0.55, and thinner: at 1.17 both have the same height and the formula still
+/// looks smaller. With letters of 14 points these are 18 and 19.5.
+const INLINE: f32 = 1.3;
+const DISPLAY: f32 = 1.4;
+
 #[derive(PartialEq)]
 struct DrawingKey {
     left: [bool; 5],
@@ -710,7 +716,7 @@ impl Builder<'_> {
         let formula = self.math.get(
             latex,
             display,
-            self.style.font.size + if display { 3. } else { 2. },
+            self.style.font.size * if display { DISPLAY } else { INLINE },
             color,
             self.ppp,
         )?;

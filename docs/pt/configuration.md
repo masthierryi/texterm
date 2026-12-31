@@ -114,29 +114,33 @@ Um tema precisa de dezenove cores em `themes.toml`; as outras são derivadas. Co
 ![Troca de estilo](../../assets/screenshots/styles.gif)
 
 Um estilo é a forma da interface: cantos, espaços, botões, ícones e letras. Cada um abre com um tema
-escuro e um claro feitos para ele, e lembra as próprias opções.
+escuro e um claro feitos para ele, e lembra as próprias opções. Code e TUI vêm com o programa. Os outros
+são pacotes: baixe o ZIP de [`styles/`](https://github.com/masthierryi/texterm/tree/main/styles) e escolha
+**Configurações > Aparência > Importar estilo…**. Quem já usava um deles mantém a escolha, e vê o Code até
+importar.
 
 | Estilo | |
 | --- | --- |
-| Modern | Cinza neutro e fios finos; a cor fica para o que tem significado |
+| Code | A disposição dos editores de código mais comuns: abas curvas, menus compactos e o projeto no meio da barra |
+| TUI | Um terminal, como o Neovim e o zathura |
+| Modern (`modern_gui.zip`) | Cinza neutro e fios finos; a cor fica para o que tem significado |
 | Orchard | Vidro, superfícies suaves e espaço |
 | Studio | Uma prancheta de desenho: cantos retos e compacto |
 | Blocks | Uma sala de carvalho e pedra, com as ferramentas em um inventário, um coração para cada dois erros e as linhas escritas como experiência |
 | Doll | Uma caixa de brinquedos: rosa, redondo e brilhante |
-| Code | A disposição dos editores de código mais comuns: abas curvas, menus compactos e o projeto no meio da barra |
-| TUI | Um terminal, como o Neovim e o zathura |
 
-Para fazer outro, **Configurações > Aparência** exporta um guia (`STYLE_SPEC.md`), com cada opção, e
-um modelo. Copie-o para `styles/meu-estilo.toml`:
+Para mudar as opções de um e guardar o resultado com um nome, **Configurações > Aparência** exporta um guia
+(`STYLE_SPEC.md`), com cada opção, e um modelo. Copie-o para `styles/meu-estilo.toml`:
 
 ```toml
-base_style = "modern_gui"
+base_style = "code"               # tui, code ou um pacote instalado
 corner_radius = 4
 icons_dir = "meu-estilo/icons"   # SVG; o que falta vem do programa
 ```
 
-Para fazer um a partir de uma captura de tela, à mão ou com um assistente de IA, há
-[um guia próprio](https://github.com/masthierryi/texterm/blob/main/CUSTOMIZING.md), em inglês.
+Para mudar como cada peça é desenhada, ou copiar uma captura de tela à mão ou com um assistente de IA, faça
+um pacote: o [RICING.md](https://github.com/masthierryi/texterm/blob/main/RICING.md), em inglês, tem o
+formato inteiro.
 
 ## Painéis
 
@@ -167,8 +171,20 @@ ficaria público neste repositório. Registre o seu, de graça, em um minuto:
 
 ## Desenhos
 
-`drawing_program` diz o que abre um desenho em TikZ ou CeTZ: TikZiT, KTikZ, TikzEdt ou outro. Vazio,
-é o programa que o sistema usa para arquivos `.tikz`.
+**O texterm não desenha: é preciso outro programa, instalado à parte.** *Inserir > Editar desenho em
+outro programa* abre nele o desenho sob o cursor, e cada gravação lá volta para o documento.
+
+1. Instale um: [TikZiT](https://tikzit.github.io) para diagramas de nós e arestas (ele lê só uma parte
+   do TikZ), ou [KTikZ / QtikZ](https://github.com/fhackenberger/ktikz) ou TikzEdt, em que se escreve o
+   código ao lado da figura.
+2. O texterm os encontra sozinho, no `PATH` e nas pastas de costume. **Configurações > LaTeX >
+   Desenhos** mostra qual foi encontrado.
+3. Se nenhum foi, ou se você quer outro, cole ali o caminho do programa, como
+   `C:\tikzit\tikzit.exe`. O caminho com aspas de *Copiar como caminho* também serve. No arquivo é
+   `drawing_program`.
+
+Um desenho em CeTZ, do Typst, abre no programa escolhido ou, sem um, no que o sistema usa para arquivos
+`.typ`: os editores de TikZ não o leem.
 
 ## Dicionário
 

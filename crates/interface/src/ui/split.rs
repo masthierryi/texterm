@@ -21,17 +21,16 @@ const EDITOR_HEIGHT: f32 = 160.;
 /// points. The PDF is measured as a fraction of it.
 fn limits(panel: Panel, is_row: bool, space: f32, c: &Config) -> [f32; 3] {
     let most = space * 0.8;
+    let detail = super::styles::active(c).skin().look().detail;
     match (panel, is_row) {
         (Panel::Tree, false) => [c.project_tree_width, 160., 560.],
         (Panel::Tree, true) => [180., 90., most],
         (Panel::Outline, false) => [230., 140., 480.],
         (Panel::Outline, true) => [space * 0.4, 90., most],
-        // The windows of the room take a part of the width.
-        (Panel::Chat, false) if super::styles::active(c).blocks() => [244., 216., f32::INFINITY],
-        (Panel::Pdf, false) if super::styles::active(c).blocks() => [space * 0.55, 136., most],
-        (Panel::Chat, false) => [340., 216., f32::INFINITY],
+        (Panel::Chat, false) => [detail.chat, 216., f32::INFINITY],
         (Panel::Chat, true) => [260., 140., most],
-        (Panel::Pdf, _) => [space / 2., 136., most],
+        (Panel::Pdf, false) => [space * detail.pdf, 136., most],
+        (Panel::Pdf, true) => [space / 2., 136., most],
         (Panel::Strip, false) => [300., 160., most],
         (Panel::Strip, true) => [60., 26., 450.],
         (_, false) => [320., 200., most],

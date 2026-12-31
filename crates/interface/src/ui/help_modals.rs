@@ -141,19 +141,34 @@ pub fn columns(ui: &mut Ui, body: impl FnOnce(&mut [Ui])) {
     ui.columns(if ui.available_width() >= 610. { 2 } else { 1 }, body);
 }
 
+/// Lines of `Name: what it is`, with the names in a column.
+fn described(ui: &mut Ui, text: &str) {
+    ui.spacing_mut().item_spacing.y = 6.;
+    let column = (ui.available_width() * 0.26).clamp(80., 150.);
+    for line in text.lines() {
+        let (name, about) = line.split_once(": ").unwrap_or(("", line));
+        ui.horizontal_top(|ui| {
+            let size = egui::vec2(column, 0.);
+            let layout = egui::Layout::left_to_right(egui::Align::TOP).with_main_wrap(true);
+            ui.allocate_ui_with_layout(size, layout, |ui| {
+                ui.set_min_width(column);
+                ui.add(egui::Label::new(RichText::new(name).strong()).wrap());
+            });
+            ui.add(egui::Label::new(about).wrap());
+        });
+    }
+}
+
 pub fn guide(ui: &mut Ui, s: &Strings) {
-    render_cheatsheet_card(ui, &s.setup_dist, |ui| {
-        ui.label(&s.dist_body);
-    });
+    render_cheatsheet_card(ui, &s.setup_dist, |ui| described(ui, &s.dist_body));
     render_cheatsheet_card(ui, &s.setup_steps, |ui| {
-        ui.label(&s.step_body);
+        described(ui, &s.step_body);
+        ui.add_space(6.);
         for cmd in [&s.cmd_lua, &s.cmd_biber, &s.cmd_tectonic] {
-            ui.code(cmd);
+            ui.add(egui::Label::new(RichText::new(cmd).code()).wrap());
         }
     });
-    render_cheatsheet_card(ui, &s.setup_pdf, |ui| {
-        ui.label(&s.pdf_body);
-    });
+    render_cheatsheet_card(ui, &s.setup_pdf, |ui| described(ui, &s.pdf_body));
 }
 pub fn modal(id: egui::Id) -> egui::Modal {
     egui::Modal::new(id).area(egui::Modal::default_area(id).fade_in(false))

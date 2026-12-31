@@ -8,6 +8,7 @@
 //! In: `Config`. Out: the draft and a `SettingsAction`.
 mod layout_page;
 mod modules_page;
+mod packages;
 mod synonyms;
 #[cfg(test)]
 mod tests;
@@ -175,14 +176,17 @@ fn row(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 
 fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
     let label = tr(label);
-    // Code writes the name over its control, always.
-    let code = super::widgets::active_style(ui).0.code();
-    if code || ui.available_width() < 310. {
+    let (style, _) = super::widgets::active_style(ui);
+    let is_stacked = style.skin().look().settings.is_stacked;
+    if is_stacked || ui.available_width() < 310. {
         let name = egui::RichText::new(label);
-        ui.add(egui::Label::new(if code { name.strong() } else { name }).wrap());
+        ui.add(egui::Label::new(if is_stacked { name.strong() } else { name }).wrap());
         ui.set_width(ui.available_width().min(310.));
         ui.spacing_mut().text_edit_width = ui.available_width();
-        control(ui);
+        measured(ui, |ui| {
+            ui.set_width(ui.available_width());
+            control(ui)
+        });
         return;
     }
     let control_w = (ui.available_width() * 0.48).min(260.);
@@ -202,17 +206,19 @@ fn row_body(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
             |ui| {
                 ui.set_width(control_w);
                 ui.spacing_mut().text_edit_width = control_w;
-                control(ui);
-                #[cfg(any(test, feature = "testing"))]
-                {
-                    let rect = ui.min_rect();
-                    ui.data_mut(|d| {
-                        d.get_temp_mut_or_default::<Vec<egui::Rect>>("settings_controls".into())
-                            .push(rect)
-                    });
-                }
+                measured(ui, control);
             },
         );
+    });
+}
+
+/// The control of a row, whose place the tests read.
+fn measured(ui: &mut Ui, control: impl FnOnce(&mut Ui)) {
+    let _rect = ui.scope(control).response.rect;
+    #[cfg(any(test, feature = "testing"))]
+    ui.data_mut(|d| {
+        d.get_temp_mut_or_default::<Vec<egui::Rect>>("settings_controls".into())
+            .push(_rect)
     });
 }
 
@@ -234,11 +240,8 @@ fn slider<T: egui::emath::Numeric>(
     range: std::ops::RangeInclusive<T>,
 ) -> egui::Rect {
     let control_w = ui.available_width();
-    // The pixel letters are wider.
-    let letters = match super::widgets::active_style(ui).0.blocks() {
-        true => 4.5,
-        false => 3.,
-    };
+    let (style, _) = super::widgets::active_style(ui);
+    let letters = style.skin().look().detail.number_width;
     let numeric_w = ui.text_style_height(&egui::TextStyle::Button) * letters;
     let numeric_w = numeric_w.min(control_w * 0.55);
     let height = ui.spacing().interact_size.y;
@@ -935,6 +938,8 @@ pub enum SettingsAction {
     /// Saves and goes on to a file that is edited as text.
     Then(Action),
     Notice(String),
+    /// The installed styles changed, and their fonts with them.
+    StylesChanged,
 }
 
 /// The two switches of the network and, folded, the list of what uses it. The list comes
@@ -1248,7 +1253,11 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         heading(ui, &s.global_appearance);
     }
     card(ui, &p, &s.ui_style, |ui| {
-        let names = super::styles::names();
+        let mut names = super::styles::names();
+        if !names.contains(&c.ui_style) {
+            // The one that is not installed stays chosen.
+            names.push(c.ui_style.clone());
+        }
         let items: Vec<(String, &str)> = names
             .iter()
             .map(|id| (id.clone(), style_label(s, id)))
@@ -1259,7 +1268,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             &s.ui_style,
             &mut c.ui_style,
             &items,
-            items.iter().position(|(v, _)| v == super::styles::MODERN),
+            items
+                .iter()
+                .position(|(v, _)| v == super::styles::package::CODE),
             |i| match super::styles::look(&items[i].0) {
                 Some(look) => tr(look.about).into(),
                 None if items[i].0 == super::styles::TUI => {
@@ -1272,6 +1283,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
         }
+        packages::show(ui, c, result);
         if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
@@ -1476,21 +1488,15 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
-        choice(
-            ui,
-            &s.icon_style_label,
-            &mut c.icon_style,
-            &[
-                ("match", &s.match_style),
-                ("vector", &s.icons_vector),
-                ("tiles", tr("Tiles")),
-                ("drafting", tr("Drafting")),
-                ("pixels", tr("Pixels")),
-                ("stickers", tr("Stickers")),
-                ("ascii", &s.icons_ascii),
-                ("symbols", &s.icons_symbols),
-            ],
-        );
+        let mut icons = vec![
+            ("match", &*s.match_style),
+            ("vector", &s.icons_vector),
+            ("ascii", &s.icons_ascii),
+            ("symbols", &s.icons_symbols),
+        ];
+        let packs = super::styles::icon_sets().into_iter();
+        icons.extend(packs.map(|(style, pack)| (pack.name.as_str(), style)));
+        choice(ui, &s.icon_style_label, &mut c.icon_style, &icons);
     });
     if !advanced(ui, &p, Tab::Appearance) {
         return;
@@ -1830,11 +1836,22 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
     if c.has(Module::Tikz) {
         card(ui, &p, "Drawings", |ui| {
+            let text = "Drawings are edited in another program, which does not come with texterm: TikZiT, KTikZ, TikzEdt or another.";
+            ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+            if visible(ui, "Drawing program") {
+                let find = || {
+                    Some(crate::privacy::shown(crate::programs::drawing(
+                        &c.drawing_program,
+                    )?))
+                };
+                let key = ("drawing", &c.drawing_program);
+                program_status(ui, c, key, "https://tikzit.github.io", find);
+            }
             text_row(
                 ui,
                 "Drawing program",
                 &mut c.drawing_program,
-                "The one of the system for .tikz files",
+                "Detected automatically. Or paste the path of the program",
             );
         });
     }
@@ -2240,22 +2257,17 @@ pub fn show(
     let mut result = None;
     let p = theme::palette(c);
     let style = super::styles::active(c);
-    let has_shell = style.has_shell();
+    let is_graphic = !style.is_terminal();
     let mut frame = style.modal_frame(&ctx.global_style(), p);
-    use super::styles::blocks::{self, bevel};
-    let is_stone = style.blocks();
-    // The margin of a page, the one of the column, and the size it wants.
-    let tall = (super::window_controls::free(ctx, c).y * 0.8).max(720.);
-    let (margin, pad, wanted) = match has_shell {
-        _ if is_stone => (12., 5., egui::vec2(890., 705.)),
-        _ if style.code() => (24., 12., egui::vec2(1160., 750.)),
-        true => (24., 12., egui::vec2(920., tall)),
-        false => (0., 0., egui::vec2(760., f32::INFINITY)),
-    };
-    if is_stone {
-        frame = frame.fill(blocks::SILVER).stroke((2., blocks::INK));
-    }
-    if has_shell {
+    let skin = style.skin();
+    let look = skin.look().settings;
+    let (mut margin, mut pad, mut wanted) = (0., 0., egui::vec2(760., f32::INFINITY));
+    if is_graphic {
+        let tall = (super::window_controls::free(ctx, c).y * 0.8).max(720.);
+        let [width, height] = look.size;
+        wanted = egui::vec2(width, if height > 0. { height } else { tall });
+        (margin, pad) = (look.margin, look.pad);
+        frame = skin.settings_frame(frame, p);
         // The column of the tabs goes to the edge of the window.
         frame.inner_margin = egui::Margin::ZERO;
     }
@@ -2267,20 +2279,24 @@ pub fn show(
         .show(ctx, |ui| {
             ui.set_max_height(size.y);
             ui.set_width(size.x);
-            ui.visuals_mut().weak_text_color = Some(if has_shell { p.soft } else { p.muted });
+            ui.visuals_mut().weak_text_color = Some(if is_graphic { p.soft } else { p.muted });
             let tabs = tabs(c, s);
             if tabs.iter().all(|(own, ..)| own != tab) {
                 *tab = Tab::Modules;
             }
             let (mut whole, _) = ui.allocate_exact_size(size, egui::Sense::hover());
             let inside = |rect: egui::Rect| egui::UiBuilder::new().max_rect(rect);
-            if is_stone {
-                bevel(ui.painter(), whole, blocks::SILVER, false);
-                whole = whole.shrink(9.);
-                blocks::settings_visuals(ui.visuals_mut());
+            let painter = ui.painter().clone();
+            let b = super::styles::graphic::Brush {
+                painter: &painter,
+                p,
+            };
+            if is_graphic {
+                skin.settings(b, whole);
+                whole = whole.shrink(look.inset);
+                skin.menu_visuals(ui.visuals_mut(), p);
             }
-            // Code has a bar with the title and the search over both columns.
-            let search = style.code().then(|| {
+            let search = (is_graphic && look.has_search_bar).then(|| {
                 let (title, rest) = whole.split_top_bottom_at_y(whole.top() + style.tab_height(c));
                 ui.painter()
                     .rect_filled(title, frame.corner_radius, p.frame);
@@ -2300,21 +2316,18 @@ pub fn show(
             });
             let names = tabs.iter().map(|(.., name)| *name);
             let rail_width = (super::widgets::rows_width(ui, names) + 28.)
-                .max(if has_shell { 212. } else { 150. })
+                .max(if is_graphic { 212. } else { 150. })
                 .min(size.x * 0.4);
             let (rail, page) = whole.split_left_right_at_x(whole.left() + rail_width);
-            if is_stone {
-                bevel(ui.painter(), rail, egui::Color32::from_gray(142), true);
-                let text = page.with_max_y(page.bottom() - style.row_height(c) - 20.);
-                bevel(ui.painter(), text, egui::Color32::from_gray(177), true);
-            } else if has_shell && !style.code() {
-                let radius = frame.corner_radius;
-                let radius = egui::CornerRadius {
+            if is_graphic {
+                let corners = egui::CornerRadius {
                     ne: 0,
                     se: 0,
-                    ..radius
+                    ..frame.corner_radius
                 };
-                ui.painter().rect_filled(rail, radius, p.frame);
+                skin.settings_rail(b, rail, corners);
+                let text = page.with_max_y(page.bottom() - style.row_height(c) - 20.);
+                skin.settings_page(b, text);
             }
             ui.painter()
                 .vline(rail.right(), rail.y_range(), (1., p.border));
@@ -2331,7 +2344,7 @@ pub fn show(
                     egui::ScrollArea::vertical()
                         .id_salt("settings_rail")
                         .show(ui, |ui| {
-                            let air = if has_shell && !style.code() { 4. } else { 0. };
+                            let air = if is_graphic { look.gap } else { 0. };
                             ui.spacing_mut().item_spacing.y = air;
                             for (own, icon, name) in &tabs {
                                 let is_on = own == tab && q.is_empty();
@@ -2346,17 +2359,13 @@ pub fn show(
                 })
                 .inner;
             let searching = !q.is_empty();
-            let left = if has_shell { margin + 4. } else { 10. };
+            let left = if is_graphic { margin + 4. } else { 10. };
             let page = egui::Rect::from_min_max(
                 page.min + egui::vec2(left, margin),
                 page.max - egui::vec2(margin, margin * 0.75),
             );
             let row = style.row_height(c);
-            let air = match has_shell {
-                _ if is_stone => 24.,
-                true => 14.,
-                false => 6.,
-            };
+            let air = if is_graphic { look.footer } else { 6. };
             let footer = row.ceil() + air;
             let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
             ui.scope_builder(inside(body), |ui| {
@@ -2364,7 +2373,7 @@ pub fn show(
                     let name = tabs.iter().find(|(own, ..)| own == tab);
                     let name = name.map_or("", |(.., name)| *name);
                     let title = if searching { "Search results" } else { name };
-                    let size = if has_shell { 22. / 13. } else { 1. };
+                    let size = if is_graphic { 22. / 13. } else { 1. };
                     let font = super::fonts::strong(ui.ctx(), c.ui_font_size * size);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(tr(title)).font(font));
@@ -2441,6 +2450,7 @@ pub fn show(
             d.remove_temp::<Option<String>>(Id::new("new_style_name"));
             d.remove::<bool>(Id::new(IP_VISIBLE));
         });
+        packages::forget(ctx);
     }
     if result.is_some() || *tab != Tab::Ai {
         *models = Default::default();
