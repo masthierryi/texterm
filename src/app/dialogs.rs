@@ -968,6 +968,7 @@ impl Texterm {
             }
             Go::Settings => self.action(Action::Settings, ctx),
             Go::Blank => self.request(Pending::Blank, ctx),
+            Go::TempFile => self.action(Action::TempFile, ctx),
             Go::File(path) => {
                 self.open_project_file(path);
             }

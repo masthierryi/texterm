@@ -57,6 +57,8 @@ pub enum Go {
     OpenFile,
     /// The editor with nothing in it: no file and no folder.
     Blank,
+    /// Asks for the name of a temporary document.
+    TempFile,
     File(PathBuf),
     Project(PathBuf),
     Create(Template, PathBuf),
@@ -255,6 +257,9 @@ impl Home {
         }
         if nav_row(ui, c, "plus", "Blank project", false).clicked() {
             go = Some(Go::Blank);
+        }
+        if nav_row(ui, c, "file", "Create temp file", false).clicked() {
+            go = Some(Go::TempFile);
         }
         if nav_row(ui, c, "settings", "Settings", false).clicked() {
             go = Some(Go::Settings);
