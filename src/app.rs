@@ -698,6 +698,10 @@ impl Texterm {
         crate::privacy::publish(c.hide_user);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {
+            // The kept picture is only of the panels: what is over them is drawn, or it
+            // would vanish and come back.
+            self.home_page(&ctx);
+            self.dialogs(&ctx);
             return;
         }
         self.poll_files(&ctx);

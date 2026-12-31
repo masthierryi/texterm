@@ -16,6 +16,7 @@ mod bars;
 mod failures;
 mod monkey;
 mod multiple;
+mod overlays;
 mod proposals;
 mod speed;
 mod vim;
