@@ -186,6 +186,8 @@ fn pictures_of_a_style() {
         let mut config = Config {
             ui_style: style.clone(),
             show_hints_on_startup: false,
+            // "System" is written with the language of the computer.
+            language: "en".into(),
             ..Default::default()
         };
         ui::styles::switch(&mut config, if style == "tui" { "code" } else { "tui" });
