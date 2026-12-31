@@ -2,6 +2,7 @@
 
 What texterm does, by subject, with the limits of each part. What stayed out is in
 [Scope](scope.md), and [every command](commands.md) has its own line: how to open it, and whether it goes online.
+[How each feature works](how-it-works.md) has the use, the options and what is behind each one.
 
 ## Three formats, one way of working
 

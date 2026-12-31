@@ -7,6 +7,7 @@
 | 📦 | [Install](en/install.md) | [Instalar](pt/install.md) |
 | 🎓 | [Tutorial](en/tutorial.md): from zero to a PDF | [Tutorial](pt/tutorial.md): do zero ao PDF |
 | ✨ | [Features](en/features.md), with the limits of each | [Recursos](pt/features.md), com os limites de cada um |
+| 🔍 | [How each feature works](en/how-it-works.md): use, options, what is behind | [Como cada recurso funciona](pt/how-it-works.md): uso, opções, o que há por trás |
 | 📋 | [Every feature](en/commands.md): how to open it, and whether it goes online | [Todos os recursos](pt/commands.md): como abrir, e se usa a rede |
 | 🎛️ | [Configuration](en/configuration.md) | [Configuração](pt/configuration.md) |
 | 👥 | [Online collab](en/collaboration.md) | [Colaboração online](pt/collaboration.md) |

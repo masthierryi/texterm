@@ -2,6 +2,7 @@
 
 O que o texterm faz, por assunto, com os limites de cada parte. O que ficou fora está em
 [Scope](../en/scope.md), em inglês, e [cada comando](commands.md) tem a sua linha: como abrir e se usa a rede.
+[Como cada recurso funciona](how-it-works.md) tem o uso, as opções e o que há por trás de cada um.
 
 ## Três formatos, um jeito de trabalhar
 
