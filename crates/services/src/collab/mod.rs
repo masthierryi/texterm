@@ -31,7 +31,7 @@ use std::{
     ffi::OsString,
     io::{self, BufRead, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -497,17 +497,13 @@ async fn serve(
     let mut server = Server::new(project, policy)?;
     server.logins = logins;
     let server = Arc::new(server);
-    let mut commands = control_input(policy.stdio);
-    let mut sessions = JoinSet::new();
-    let mut next_id = 0;
-    let interrupt = tokio::signal::ctrl_c();
-    tokio::pin!(interrupt);
+    let commands = control_input(policy.stdio);
     eprintln!("Listening on ws://{address}");
     if policy.stdio {
         reply(&format!("READY ws://{address}"))?;
     }
     let mut outside = Outside::default();
-    let (person, mut knocks) = mpsc::channel(8);
+    let (person, knocks) = mpsc::channel(8);
     let mut watching = JoinSet::new();
     if let Some(relay) = relay {
         let door = Arc::new(peer::Door::open(&relay).await?);
@@ -516,6 +512,43 @@ async fn serve(
         watching.spawn(async move { door.watch(address, person).await });
     }
     server.invite(address, Role::Editor, &outside)?;
+    attend(&listener, &server, &root, commands, (outside, knocks)).await?;
+    if policy.stdio {
+        reply("OK SHUTDOWN")?;
+    }
+    Ok(())
+}
+
+/// Whatever ends the session, the text not written yet goes to the disk.
+async fn attend(
+    listener: &TcpListener,
+    server: &Arc<Server>,
+    root: &Path,
+    commands: mpsc::Receiver<String>,
+    door: (Outside, mpsc::Receiver<peer::Knock>),
+) -> io::Result<()> {
+    let mut sessions = JoinSet::new();
+    let result = listen(listener, server, root, commands, door, &mut sessions).await;
+    sessions.shutdown().await;
+    let written = server.flush_text(true);
+    if let Err(error) = &written {
+        eprintln!("Text flush failed: {error}");
+    }
+    result.and(written)
+}
+
+async fn listen(
+    listener: &TcpListener,
+    server: &Arc<Server>,
+    root: &Path,
+    mut commands: mpsc::Receiver<String>,
+    (mut outside, mut knocks): (Outside, mpsc::Receiver<peer::Knock>),
+    sessions: &mut JoinSet<io::Result<()>>,
+) -> io::Result<()> {
+    let address = listener.local_addr()?;
+    let mut next_id = 0;
+    let interrupt = tokio::signal::ctrl_c();
+    tokio::pin!(interrupt);
     let mut tick = tokio::time::interval(Duration::from_millis(75));
     loop {
         tokio::select! {
@@ -526,13 +559,13 @@ async fn serve(
                 signal?;
                 break;
             }
-            command = commands.recv(), if policy.stdio => {
+            command = commands.recv(), if server.policy.stdio => {
                 let Some(command) = command else { break };
                 // Only the parent process has this channel. A disk path coming from the
                 // others is never accepted.
                 if let Some(data) = command.strip_prefix("OPEN ") {
                     let path: PathBuf = serde_json::from_str(data)?;
-                    match server.open_text(&root, &path) {
+                    match server.open_text(root, &path) {
                         Ok(key) => reply(&format!("OPENED {}", serde_json::to_string(&(path, key))?))?,
                         Err(_) => reply(&format!("ERROR OPEN {data}"))?,
                     }
@@ -550,7 +583,7 @@ async fn serve(
                     continue;
                 }
                 if let Some(data) = command.strip_prefix("SAVE ") {
-                    reply(if server.save_project_file(&root, data).is_ok() { "OK SAVE" } else { "ERROR SAVE" })?;
+                    reply(if server.save_project_file(root, data).is_ok() { "OK SAVE" } else { "ERROR SAVE" })?;
                     continue;
                 }
                 let fields: Vec<_> = command.split_whitespace().collect();
@@ -575,16 +608,20 @@ async fn serve(
             Some(knock) = knocks.recv() => outside.knock(knock)?,
             Some(_) = sessions.join_next() => {}
             connection = listener.accept(), if sessions.len() < 64 => {
-                let (stream, _) = connection?;
-                next_id += 1;
-                sessions.spawn(session(stream, server.clone(), next_id));
+                match connection {
+                    Ok((stream, _)) => {
+                        next_id += 1;
+                        sessions.spawn(session(stream, server.clone(), next_id));
+                    }
+                    // One guest who gave up halfway is not the end for the others. The
+                    // pause keeps an error that lasts from spinning.
+                    Err(error) => {
+                        eprintln!("A connection failed: {error}");
+                        tokio::time::sleep(Duration::from_millis(100)).await;
+                    }
+                }
             }
         }
-    }
-    sessions.shutdown().await;
-    server.flush_text(true)?;
-    if policy.stdio {
-        reply("OK SHUTDOWN")?;
     }
     Ok(())
 }

@@ -342,6 +342,24 @@ async fn a_text_larger_than_a_chunk_is_shared() -> io::Result<()> {
 }
 
 #[tokio::test]
+async fn a_session_that_ends_by_an_error_writes_the_text() -> io::Result<()> {
+    let f = Fixture::start().await?;
+    let mut a = f.peer(Role::Editor).await;
+    let (sender, commands) = mpsc::channel(1);
+    sender.send("OPEN not json".into()).await.unwrap();
+    a.tab.replace(0..0, "ação 🙂 ");
+    a.publish().await;
+    a.receive().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await?;
+    let door = (Outside::default(), mpsc::channel(1).1);
+    let ended = attend(&listener, &f.server, f.dir.path(), commands, door).await;
+    assert!(ended.is_err());
+    let written = std::fs::read_to_string(f.dir.path().join("main.tex"))?;
+    assert_eq!(written, a.text());
+    Ok(())
+}
+
+#[tokio::test]
 async fn competing_renames_are_serialized_and_keep_replica() -> io::Result<()> {
     let f = Fixture::start().await?;
     let (mut a, mut b) = tokio::join!(f.peer(Role::Editor), f.peer(Role::Host));
