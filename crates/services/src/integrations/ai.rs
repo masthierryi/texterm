@@ -501,7 +501,25 @@ pub fn mentions(prompt: &str) -> Vec<String> {
     names
 }
 
-pub fn attachments(prompt: &str, picked: &[String]) -> Vec<String> {
+/// A typed name that can only be a file. Any other may be `@article{…` or a reference of
+/// Typst, and is only a file when it exists.
+fn is_document(name: &str) -> bool {
+    let extension = Path::new(name).extension().unwrap_or_default();
+    ["tex", "typ", "bib", "md"]
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+}
+
+/// The files of a question, without looking at the disk: `known` are the ones picked or
+/// already found.
+pub fn attachments(prompt: &str, known: &[String]) -> Vec<String> {
+    let mut names = candidates(prompt, known);
+    names.retain(|name| known.contains(name) || is_document(name));
+    names
+}
+
+/// Every name that may be a file.
+pub fn candidates(prompt: &str, picked: &[String]) -> Vec<String> {
     let mut names = mentions(prompt);
     for name in picked {
         if !names.contains(name) {
@@ -561,6 +579,7 @@ pub fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
     Some((body, chars.next().is_some()))
 }
 
+/// Puts the text of the files after the question, and their names in `files`.
 pub fn attach(
     root: Option<&Path>,
     prompt: &mut Message,
@@ -572,14 +591,19 @@ pub fn attach(
         prompt.content += &excerpt.request(format);
         return Ok(());
     }
-    for name in attachments(&prompt.content, &prompt.files) {
-        let (body, truncated) = root
-            .and_then(|p| attachment(p, &name))
-            .ok_or_else(|| message(&s.ai_file_error, "file", &name))?;
+    let picked = std::mem::take(&mut prompt.files);
+    for name in candidates(&prompt.content, &picked) {
+        let Some((body, truncated)) = root.and_then(|p| attachment(p, &name)) else {
+            if picked.contains(&name) || is_document(&name) {
+                return Err(message(&s.ai_file_error, "file", &name));
+            }
+            continue;
+        };
         prompt.content.push_str(&format!("\n\n@{name}\n{body}"));
         if truncated {
-            prompt.truncated.push(name);
+            prompt.truncated.push(name.clone());
         }
+        prompt.files.push(name);
     }
     Ok(())
 }
@@ -638,6 +662,30 @@ mod tests {
             std::os::unix::fs::symlink(dir.path().join("outside"), root.join("link")).unwrap();
             assert!(attachment(&root, "link").is_none());
         }
+    }
+    #[test]
+    fn a_typed_name_that_is_not_a_file_is_plain_text() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("dados ç.csv"), "1,2").unwrap();
+        let s = Strings::default();
+        let attach = |text: &str, picked: &[&str]| {
+            let mut asked = Message::new("user", text.into());
+            asked.files = picked.iter().map(|name| name.to_string()).collect();
+            let format = crate::format::Format::Latex;
+            attach(Some(dir.path()), &mut asked, &s, format).map(|()| asked)
+        };
+        let question = "Why does @article{silva fail, and @fig:ação 🙂?";
+        let asked = attach(question, &[]).unwrap();
+        assert_eq!(asked.content, question);
+        assert!(asked.files.is_empty() && attachments(question, &[]).is_empty());
+        let asked = attach("Explain @\"dados ç.csv\"", &[]).unwrap();
+        assert!(asked.content.ends_with("1,2"));
+        assert_eq!(asked.files, ["dados ç.csv"]);
+        for name in ["a.tex", "a.typ", "a.BIB", "a.md"] {
+            assert!(attach(&format!("see @{name}"), &[]).is_err());
+            assert_eq!(attachments(&format!("see @{name}"), &[]), [name]);
+        }
+        assert!(attach("explain", &["gone.csv"]).is_err());
     }
     #[test]
     fn loopback_chat_request_uses_bearer_and_json() {

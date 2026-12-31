@@ -214,6 +214,67 @@ fn remove_context_files_preserves_other_mentions_and_unicode() {
 }
 
 #[test]
+fn only_the_names_that_are_files_become_chips() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("dados.csv"), "1,2").unwrap();
+    let ctx = egui::Context::default();
+    let mut draft = Draft {
+        prompt: "Why does @article{silva fail, @dados.csv 🙂 @main.tex".into(),
+        files: vec!["figure.svg".into()],
+        ..Default::default()
+    };
+    assert_eq!(draft.attached(), ["main.tex", "figure.svg"]);
+    for _ in 0..500 {
+        let names = ai::candidates(&draft.prompt, &draft.files);
+        draft.estimate.update(&ctx, Some(folder.path()), names);
+        if !draft.estimate.found.is_empty() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(draft.attached(), ["dados.csv", "main.tex", "figure.svg"]);
+    draft.prompt = "nothing".into();
+    assert_eq!(draft.attached(), ["figure.svg"]);
+}
+
+#[test]
+fn a_name_that_is_not_a_file_has_no_chip_in_any_style() {
+    for style in crate::ui::styles::names() {
+        let ctx = egui::Context::default();
+        let c = Config {
+            ui_style: style.clone(),
+            modules: Modules::default().with(Module::Ai, true),
+            ..Default::default()
+        };
+        crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
+        let mut panel = Panel::default();
+        panel.new_tab(&c, &Strings::default());
+        panel.tabs[0].draft.prompt = "@article{silva @main.tex".into();
+        let asked = Message::new("user", "@fig:one @other.tex".into());
+        panel.tabs[0].history.messages.push(asked);
+        let mut out = ctx.run_ui(Default::default(), |ui| {
+            ui.set_width(400.);
+            ui.set_max_height(490.);
+            panel.show(
+                ui,
+                &c,
+                &Strings::default(),
+                &Project::default(),
+                &DocumentBuffer::new(None, BufferKind::Document, ""),
+            );
+        });
+        out.textures_delta.clear();
+        let shows = |start: &str| {
+            out.shapes.iter().any(|shape| {
+                matches!(&shape.shape, egui::Shape::Text(t) if t.galley.text().trim_start_matches('[').starts_with(start))
+            })
+        };
+        assert!(shows("main.tex") && shows("other.tex"), "{style}");
+        assert!(!shows("article") && !shows("fig:one"), "{style}");
+    }
+}
+
+#[test]
 fn picked_file_attaches_once_without_persisting_body() {
     let folder = tempfile::tempdir().unwrap();
     let file = "ç ã é 🙂.tex";
