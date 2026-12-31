@@ -160,8 +160,7 @@ impl Texterm {
         {
             self.build_error(
                 path,
-                tr("Wait for Git or resolve conflicts in Git source control before compiling.")
-                    .into(),
+                tr("Wait for Git or resolve conflicts in Git before compiling.").into(),
                 automatic,
             );
             return;
@@ -257,7 +256,9 @@ impl Texterm {
             let event = match build.result.try_recv() {
                 Ok(event) => event,
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(_) => runner::Progress::Done(Err(io::Error::other(tr("Build worker stopped")))),
+                Err(_) => {
+                    runner::Progress::Done(Err(io::Error::other(tr("The compilation stopped"))))
+                }
             };
             if build.control.cancelled() {
                 match event {

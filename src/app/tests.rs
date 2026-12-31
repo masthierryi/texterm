@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::settings_modal::Tab;
 use crate::{
     modules::Modules,
     panels::{Panel, Places, Side},
@@ -11,14 +12,17 @@ fn collaboration_host_child() -> io::Result<()> {
     ui::collaboration::test_host_child()
 }
 
+mod bars;
 mod failures;
 mod monkey;
 mod multiple;
+mod overlays;
 mod proposals;
 mod speed;
 mod vim;
 mod workspace;
 mod wrap;
+mod writing;
 
 /// Runs a test in a process of its own, for what touches things of the whole program and
 /// would disturb the tests running beside it.
@@ -390,17 +394,18 @@ fn the_status_line_says_the_mode_and_the_file() {
                 _ => None,
             })
             .collect();
-        let mode = if fast { "fast" } else { "source" };
-        for expected in [mode, "STD", "status.tex", "1:1", "Top"] {
+        let mode = if fast { "<~>" } else { "</>" };
+        for expected in [mode, "STD", "status.tex", "1:1"] {
             assert!(
                 labels.iter().any(|l| l == expected),
                 "{expected}: {labels:?}"
             );
         }
         assert!(
-            !labels
-                .iter()
-                .any(|label| label.contains("History") || label.contains("Save Version")),
+            !labels.iter().any(|label| label == "Top"
+                || label.contains('%')
+                || label.contains("History")
+                || label.contains("Save Version")),
             "{labels:?}"
         );
     }
@@ -780,6 +785,36 @@ fn host_autosave_survives_guest_round_trip() -> io::Result<()> {
             }
             assert!(!app.session_chat.open && texts.contains("veja a ação"));
             assert_eq!(app.collaboration.unread(), 1);
+            // Minimized, only the logic runs: a call still arrives, and the taskbar tells.
+            app.project = crate::project::Project::open(root_path.clone())?;
+            guest.say("@all, veja a ação");
+            let window = egui::ViewportInfo {
+                minimized: Some(true),
+                ..Default::default()
+            };
+            let hidden = egui::RawInput {
+                viewports: [(egui::ViewportId::ROOT, window)].into_iter().collect(),
+                focused: false,
+                ..Default::default()
+            };
+            let mut is_called = false;
+            let until = Instant::now() + Duration::from_secs(5);
+            while !is_called {
+                assert!(
+                    Instant::now() < until,
+                    "unread {}",
+                    app.collaboration.unread()
+                );
+                guest.poll(&ctx, Some(&mirror_root));
+                let out = ctx.run_logic(&hidden, |ctx| {
+                    eframe::App::logic(&mut app, ctx, &mut eframe::Frame::_new_kittest());
+                });
+                is_called = out.viewport_commands.values().flatten().any(|command| {
+                    matches!(command, egui::ViewportCommand::RequestUserAttention(_))
+                });
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert_eq!(app.collaboration.unread(), 2);
             guest.stop();
             continue;
         }
@@ -901,6 +936,61 @@ fn draw(ctx: &Context, app: &mut Texterm, size: egui::Vec2, events: Vec<Event>) 
         .iter()
         .for_each(|shape| read(&shape.shape, &mut texts));
     texts
+}
+
+/// The name of who uses the computer, a key and an address appear nowhere: neither in the
+/// settings, nor in the tree, the tabs, the status and the notices. The switch shows the name.
+#[test]
+fn the_screen_hides_the_name_of_the_person() {
+    let home = std::env::home_dir().unwrap();
+    let name = home.file_name().unwrap().to_string_lossy().into_owned();
+    let file = home.join("tese ção 🌊").join("main.tex");
+    for style in crate::ui::styles::names() {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.clone(),
+            typst_program: file.display().to_string(),
+            drawing_program: file.display().to_string(),
+            show_status_bar: true,
+            ..Default::default()
+        });
+        app.home = None;
+        app.project.project_root = Some(home.join("another"));
+        app.buffers[0].path = Some(file.clone());
+        let trouble = format!("Refused by {}: token=abc 100.64.0.2:8420", file.display());
+        let mut screen = |is_hidden: bool| {
+            app.config.hide_user = is_hidden;
+            let mut texts = String::new();
+            app.build_status = Some(trouble.clone());
+            app.notices = Some(trouble.clone());
+            for tab in [
+                None,
+                Some(Tab::Markup),
+                Some(Tab::Latex),
+                Some(Tab::General),
+            ] {
+                if let Some(tab) = tab {
+                    app.notices = None;
+                    app.settings_tab = tab;
+                    app.settings = Some(app.config.clone());
+                }
+                for _ in 0..3 {
+                    texts += &draw(&ctx, &mut app, vec2(1200., 800.), vec![]);
+                }
+            }
+            app.settings = None;
+            texts
+        };
+        let hidden = screen(true);
+        for secret in [name.as_str(), "abc", "100.64.0.2"] {
+            let line = hidden.lines().find(|line| line.contains(secret));
+            assert_eq!(line, None, "{style}");
+        }
+        assert!(
+            hidden.contains('~') && hidden.contains("Hide my user name"),
+            "{style}"
+        );
+        assert!(screen(false).contains(&name), "{style}");
+    }
 }
 
 #[test]
@@ -2793,7 +2883,7 @@ Second page.
             )
             .unwrap();
             assert_eq!(count, 2);
-            assert!(image.size.iter().all(|&edge| edge <= 4096));
+            assert!(image.size.iter().all(|&edge| edge <= 8192));
             if index == 0 {
                 assert_eq!(
                     image
@@ -4694,6 +4784,90 @@ fn plain_alpha_editor_has_no_opaque_backing_panel() {
     }
 }
 
+/// What covers `point`, as the alpha of each layer.
+fn layers_at(shape: &egui::Shape, point: Pos2, is_mesh: bool, found: &mut Vec<u8>) {
+    match shape {
+        egui::Shape::Vec(items) => {
+            for item in items {
+                layers_at(item, point, is_mesh, found);
+            }
+        }
+        egui::Shape::Rect(r) if !is_mesh && r.rect.contains(point) => found.push(r.fill.a()),
+        egui::Shape::Mesh(m) if m.calc_bounds().contains(point) => {
+            found.extend(m.vertices.iter().map(|v| v.color.a()).max());
+        }
+        _ => {}
+    }
+}
+
+#[test]
+fn rendering_translucent_styles_keep_their_decoration_and_no_opaque_layer() {
+    let run = |style: &str, opacity: f32, decorations: bool| {
+        let ctx = Context::default();
+        let config = Config {
+            ui_style: style.into(),
+            style_decorations: decorations,
+            show_hints_on_startup: false,
+            window_backdrop: config::WindowBackdrop::PlainAlpha,
+            window_opacity: opacity,
+            ..Default::default()
+        };
+        let creation = eframe::CreationContext::_new_kittest(ctx.clone());
+        let mut app = Texterm::new(&creation, config, Strings::default(), None, false);
+        app.notices = None;
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1400., 900.))),
+            ..Default::default()
+        };
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut output = ctx.run_ui(input, |ui| app.ui(ui, &mut frame));
+        output.textures_delta.clear();
+        (output, app.editor_rect)
+    };
+    let at = |output: &egui::FullOutput, point: Pos2, is_mesh: bool| {
+        let mut found = vec![];
+        for item in &output.shapes {
+            if item.clip_rect.contains(point) {
+                layers_at(&item.shape, point, is_mesh, &mut found);
+            }
+        }
+        found
+    };
+    for style in [
+        "tui",
+        "modern_gui",
+        "blocks",
+        "code",
+        "orchard",
+        "studio",
+        "doll",
+    ] {
+        let (output, editor) = run(style, 0.5, true);
+        for point in [editor.center(), pos2(editor.left() - 90., 640.)] {
+            let layers = at(&output, point, false);
+            assert!(!layers.contains(&255), "{style} {point:?}: {layers:?}");
+        }
+    }
+    // Between the edge and the panes, and over the floor beside the inventory.
+    let (side, floor) = (pos2(30., 400.), pos2(330., 880.));
+    let (solid, _) = run("blocks", 1., true);
+    assert!(at(&solid, side, true).contains(&255) && at(&solid, floor, true).contains(&255));
+    let (clear, _) = run("blocks", 0.5, true);
+    for point in [side, floor] {
+        let layers = at(&clear, point, true);
+        assert!(
+            !layers.is_empty() && !layers.contains(&255),
+            "{point:?}: {layers:?}"
+        );
+    }
+    for opacity in [1., 0.5] {
+        let (plain, _) = run("blocks", opacity, false);
+        for point in [side, floor] {
+            assert_eq!(at(&plain, point, true), [0; 0], "{opacity} {point:?}");
+        }
+    }
+}
+
 #[test]
 fn rendering_formula_and_symbol_meshes_have_multisampling() {
     let mut cache = crate::preview::math::MathCache::default();
@@ -5058,6 +5232,48 @@ fn the_page_follows_the_code_and_a_click_on_it_moves_the_cursor() {
         assert!(!draw(&ctx, &mut app, size, vec![]).contains("\\section{Maré}"));
         app.action(Action::Sheet(PageView::Single), &ctx);
         assert_eq!(app.page_view(), PageView::Off);
+    }
+}
+
+/// The sheet beside the code shows neither comments nor settings, and a block folded in the
+/// code is whole on it, drawn as code and not as text.
+#[test]
+fn the_page_beside_shows_only_what_goes_to_the_paper() {
+    use crate::config::PageView;
+    let text = "\\documentclass{article}\n\\usepackage{a}\n\\begin{document}\n% segredo 🌊\nAção.\n\n\\begin{lstlisting}\nx = 1\n\\end{lstlisting}\n\nFim é aqui.\n\\end{document}\n";
+    for style in crate::ui::styles::names() {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.clone(),
+            ..Default::default()
+        });
+        app.home = None;
+        app.buffers[0].replace(0..0, text);
+        app.buffers[0].move_to(0, false);
+        app.action(Action::Sheet(PageView::Beside), &ctx);
+        app.buffers[0].collapsed.insert(6);
+        for _ in 0..4 {
+            draw(&ctx, &mut app, vec2(1200., 700.), vec![]);
+        }
+        assert!(app.active().collapsed.contains(&6), "{style}");
+        let edge = app.editor_rect.right();
+        let output = frame_output(&ctx, &mut app, vec2(1200., 700.), vec![]);
+        let mut page = String::new();
+        for shape in &output.shapes {
+            if let egui::Shape::Text(text) = &shape.shape
+                && text.pos.x > edge
+                && shape.clip_rect.left() >= edge
+            {
+                page += &format!("{}\n", text.galley.text());
+            }
+        }
+        // Each word is a drawing of its own.
+        let page = page.split_whitespace().collect::<Vec<_>>().join(" ");
+        for shown in ["Ação.", "x = 1", "Fim é aqui."] {
+            assert!(page.contains(shown), "{style} {shown}: {page}");
+        }
+        for hidden in ["segredo", "usepackage", "lstlisting"] {
+            assert!(!page.contains(hidden), "{style} {hidden}: {page}");
+        }
     }
 }
 

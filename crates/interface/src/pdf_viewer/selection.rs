@@ -773,7 +773,8 @@ impl PdfView {
         let Some((page, bounds, time)) = self.pulse else {
             return;
         };
-        let Some(glow) = crate::ui::widgets::jump_glow(ui.input(|i| i.time) - time) else {
+        let Some(glow) = crate::ui::widgets::jump_glow(ui.ctx(), ui.input(|i| i.time) - time)
+        else {
             self.pulse = None;
             return;
         };
@@ -787,7 +788,6 @@ impl PdfView {
             let edge = Color32::from_rgb(r, g, b).gamma_multiply(glow);
             painter.rect_stroke(word, 3., (1.5, edge), egui::StrokeKind::Outside);
         }
-        ui.ctx().request_repaint();
     }
     fn selected_text(&self, start: TextPoint, end: TextPoint) -> String {
         let mut text = String::new();
@@ -1096,4 +1096,31 @@ fn a_link_waits_for_the_double_click_and_can_be_left() {
     run(&mut view, 0.6, vec![back]);
     assert_eq!((view.position.page, view.jump.is_none()), (0, true));
     assert!(is_safe_address("HTTPS://example.org") && !is_safe_address("file:///etc/passwd"));
+}
+
+/// The window on top is painted first: a glow that asks for a frame after the other leaves
+/// the window of the text without any, and the jump only appears there when it ends.
+#[test]
+fn the_glow_leaves_room_for_the_other_window() {
+    let ctx = egui::Context::default();
+    let mut view = PdfView::default();
+    let mut wait = |time: f64| {
+        view.pulse = Some((0, Rect::NOTHING, 0.));
+        let input = egui::RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            view.paint_pulse(ui, &ui.painter().clone(), [255; 4]);
+        });
+        output.textures_delta.clear();
+        output.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+    };
+    // The first frames of a context are asked by egui itself.
+    (0..3).for_each(|_| _ = wait(0.));
+    assert!(wait(0.1) >= std::time::Duration::from_millis(500));
+    let fading = wait(1.);
+    assert!(fading >= std::time::Duration::from_millis(10), "{fading:?}");
+    assert!(fading <= std::time::Duration::from_millis(40), "{fading:?}");
+    assert!(wait(3.) > std::time::Duration::from_secs(1));
 }

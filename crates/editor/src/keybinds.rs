@@ -197,7 +197,7 @@ const KEYS: &[Key] = &[
     app("editor", "fold_all", "Ctrl+Alt+[", "", Action::FoldAll),
     app("editor", "unfold_all", "Ctrl+Alt+]", "", Action::UnfoldAll),
     app("editor", "inline_trigger", r"Alt+\", "asks the AI for a suggestion now", Action::InlineTrigger),
-    app("editor", "inline_accept", "Alt+L", "takes the AI suggestion, as Tab does", Action::InlineAccept),
+    app("editor", "inline_accept", "", "takes the AI suggestion, as Tab does", Action::InlineAccept),
     app("editor", "spell_check", "", "", Action::SpellCheck),
     app("editor", "grammar_check", "", "", Action::GrammarCheck),
     app("editor", "toggle_vim", "", "", Action::ToggleVim),

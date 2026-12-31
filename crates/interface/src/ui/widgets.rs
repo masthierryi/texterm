@@ -449,6 +449,24 @@ pub fn field<'t>(ui: &Ui, text: &'t mut dyn egui::TextBuffer) -> egui::TextEdit<
     egui::TextEdit::singleline(text).margin(egui::vec2(side, (spare / 2.).max(2.)))
 }
 
+/// A field with a path. The name of the person in it appears only while it is edited.
+pub fn path_field(
+    ui: &mut Ui,
+    name: &str,
+    path: &mut String,
+    look: impl for<'t> FnOnce(egui::TextEdit<'t>) -> egui::TextEdit<'t>,
+) -> Response {
+    let is_edited = ui.memory(|m| m.has_focus(ui.make_persistent_id(name)));
+    let shown = crate::privacy::shown(&*path);
+    let mut read_only = shown.as_str();
+    let text: &mut dyn egui::TextBuffer = match is_edited {
+        true => path,
+        false => &mut read_only,
+    };
+    let edit = look(field(ui, text)).id_salt(name);
+    ui.add(edit)
+}
+
 fn visibility_label(visible: bool) -> &'static str {
     if visible { "Hide" } else { "Show" }
 }
@@ -768,6 +786,18 @@ pub fn list_width(ui: &Ui, width: f32) -> f32 {
     (width + 12.).min(room).max(40.)
 }
 
+/// How tall the list of an open dropdown can be: all the space on the larger side of the
+/// button, less what the popup shows around the list, in rows.
+pub fn list_height(ui: &mut Ui, button: &Response, around: f32) -> f32 {
+    let screen = ui.ctx().content_rect();
+    let below = screen.bottom() - button.rect.bottom();
+    let above = button.rect.top() - screen.top();
+    let room = below.max(above) - 28.;
+    // egui gives 400 points to a popup that does not ask for more.
+    ui.set_max_height(room);
+    (room - around * row_height(ui)).max(64.)
+}
+
 /// Choose a row with the mouse or with the arrows and Enter.
 pub fn options_popup(
     button: &Response,
@@ -811,7 +841,7 @@ pub fn options_popup(
         ui.data_mut(|d| d.insert_temp(cursor_id, keyboard));
         ui.set_width(inner);
         egui::ScrollArea::vertical()
-            .max_height(240.)
+            .max_height(list_height(ui, button, 3.))
             .show(ui, |ui| {
                 ui.set_width((inner - 12.).max(32.));
                 for (index, label) in labels.iter().enumerate() {
@@ -1072,11 +1102,9 @@ impl Models {
             }
             let mut preview = model.clone();
             let default = crate::config::Config::default().ai_model;
-            egui::ScrollArea::vertical().max_height(220.).show_rows(
-                ui,
-                row_height(ui),
-                self.models.len(),
-                |ui, range| {
+            egui::ScrollArea::vertical()
+                .max_height(list_height(ui, &button, 6.))
+                .show_rows(ui, row_height(ui), self.models.len(), |ui, range| {
                     for (id, free) in self.models.iter().skip(range.start).take(range.len()) {
                         let name = badge(id, Some(*free));
                         let row = described_row(ui, &name, *id == default, id == model, None, None);
@@ -1089,8 +1117,7 @@ impl Models {
                             ui.close();
                         }
                     }
-                },
-            );
+                });
             description(
                 ui,
                 format!("Send AI requests to the configured provider using {preview}."),
@@ -1101,10 +1128,17 @@ impl Models {
 }
 
 /// The strength of the mark of a jump, some seconds after it: whole for an instant, for
-/// the eye to find it, and then fading.
-pub fn jump_glow(seconds: f64) -> Option<f32> {
+/// the eye to find it, and then fading. Asks for the next frame only when something
+/// changes: Windows paints the window on top first, and one that never rests leaves the
+/// other without a frame.
+pub fn jump_glow(ctx: &egui::Context, seconds: f64) -> Option<f32> {
     let glow = 1. - ((seconds - 0.7) / 1.5).max(0.) as f32;
-    (glow > 0.).then_some(glow)
+    if glow <= 0. {
+        return None;
+    }
+    let wait = (0.7 - seconds).max(0.033);
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    Some(glow)
 }
 
 pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
@@ -1126,12 +1160,12 @@ pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
 pub fn corner_masks(
     rect: egui::Rect,
     radius: f32,
-    color: egui::Color32,
+    color: impl Fn(egui::Pos2) -> egui::Color32,
     corners: [bool; 4],
 ) -> Shape {
     use std::f32::consts::{FRAC_PI_2, PI};
     let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-    if r < 0.5 || color.a() == 0 {
+    if r < 0.5 {
         return Shape::Noop;
     }
     let specs = [
@@ -1148,10 +1182,11 @@ pub fn corner_masks(
         }
         let center = corner + offset;
         let base = mesh.vertices.len() as u32;
-        mesh.colored_vertex(corner, color);
+        mesh.colored_vertex(corner, color(corner));
         for i in 0..=steps {
             let a = start + FRAC_PI_2 * i as f32 / steps as f32;
-            mesh.colored_vertex(center + r * egui::vec2(a.cos(), a.sin()), color);
+            let at = center + r * egui::vec2(a.cos(), a.sin());
+            mesh.colored_vertex(at, color(at));
         }
         for i in 1..=steps {
             mesh.add_triangle(base, base + i, base + i + 1);
@@ -1213,22 +1248,104 @@ fn backgrounds_leave_out_holes_in_any_order() {
 
 pub fn background_around(
     area: egui::Rect,
-    holes: impl IntoIterator<Item = egui::Rect>,
+    panes: &[egui::Rect],
+    radius: f32,
+    canvas: egui::Rect,
     ctx: &egui::Context,
     c: &crate::config::Config,
 ) -> Shape {
     let style = super::styles::active(c);
     let p = crate::theme::palette(c);
     let fill = super::styles::backdrop::pane_base(c);
+    let is_drawn = c.style_decorations && style.has_shell();
+    let window = |rect| match is_drawn {
+        true => style.skin().window(ctx, p, area, rect, fill),
+        false => Shape::rect_filled(rect, 0., fill),
+    };
+    if fill.a() == 255 {
+        // Under opaque panes nothing adds up, and the smooth edge of a corner needs it.
+        return window(area);
+    }
     let mut shapes = Vec::new();
-    background_regions(area, holes, |rect| {
-        shapes.push(if c.style_decorations && style.has_shell() {
-            style.skin().window(ctx, p, area, rect, fill)
-        } else {
-            Shape::rect_filled(rect, 0., fill)
-        });
-    });
+    let holes = panes.iter().copied().chain([canvas]);
+    background_regions(area, holes, |rect| shapes.push(window(rect)));
+    let color = |at| match is_drawn {
+        true => style.skin().window_at(p, area, at, fill),
+        false => fill,
+    };
+    let corners = panes.iter().filter(|pane| pane.is_positive());
+    shapes.extend(corners.map(|pane| corner_masks(*pane, radius, color, [true; 4])));
     Shape::Vec(shapes)
+}
+
+#[test]
+fn outside_a_round_corner_is_the_window() {
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+    let pane = egui::Rect::from_min_max(egui::pos2(100., 90.), egui::pos2(700., 500.));
+    let ctx = egui::Context::default();
+    let none = egui::Rect::NOTHING;
+    for opacity in [1., 0.5] {
+        let c = crate::config::Config {
+            ui_style: "orchard".into(),
+            window_opacity: opacity,
+            ..Default::default()
+        };
+        let Shape::Vec(shapes) = background_around(area, &[pane], 14., none, &ctx, &c) else {
+            // An opaque window is whole: it goes under the panes too.
+            assert_eq!(opacity, 1.);
+            continue;
+        };
+        let Some(Shape::Mesh(corners)) = shapes.last() else {
+            panic!()
+        };
+        let color = |at: egui::Pos2| {
+            let found = corners.vertices.iter().find(|v| v.pos == at);
+            found.unwrap().color
+        };
+        // Each corner has the light of its own place, as strong as the window.
+        assert_ne!(color(pane.left_top()), color(pane.right_bottom()));
+        let p = crate::theme::palette(&c);
+        let fill = super::styles::backdrop::pane_base(&c);
+        let skin = super::styles::active(&c).skin();
+        for at in [pane.left_top(), pane.right_top(), pane.left_bottom()] {
+            assert_eq!(color(at), skin.window_at(p, area, at, fill));
+            assert_eq!(color(at).a(), fill.a());
+        }
+    }
+}
+
+#[test]
+fn a_long_list_uses_the_free_height_of_the_window() {
+    let ctx = egui::Context::default();
+    let names: Vec<_> = (0..60).map(|i| format!("Option {i}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    let tall = |height: f32, space: f32| {
+        let mut popup = egui::Rect::NOTHING;
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600., height));
+        for _ in 0..4 {
+            ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                },
+                |ui| {
+                    ui.add_space(space);
+                    let button = dropdown_button(ui, "Select", 240.);
+                    egui::Popup::open_id(ui.ctx(), dropdown(&button).get_id());
+                    options_popup(&button, &names, Some(0), None, |_| "About".into());
+                    popup = dropdown(&button).get_popup_rect().unwrap_or(popup);
+                },
+            )
+            .textures_delta
+            .clear();
+        }
+        assert!(screen.contains_rect(popup), "{popup:?}");
+        popup.height()
+    };
+    assert!(tall(900., 20.) > 700.);
+    // Below there is no space: the list goes above the button.
+    assert!(tall(900., 800.) > 600.);
+    assert!(tall(300., 20.) < 280.);
 }
 
 #[test]
@@ -1248,19 +1365,12 @@ fn every_row_family_shares_the_style_row_height() {
         let mut widths = (0., 0.);
         ctx.run_ui(egui::RawInput::default(), |ui| {
             sync_style(ui.ctx(), &c);
-            heights.push(
-                row(ui, "Git Source Control", "F10", Some(Some(true)))
-                    .rect
-                    .height(),
-            );
+            heights.push(row(ui, "Git", "F10", Some(Some(true))).rect.height());
             heights.push(option_row(ui, "Option", true, None, None).rect.height());
             heights.push(tab(ui, p, "main.tex", true).rect.height());
             heights.push(tool(ui, &c, 20.).0.height());
             heights.push(dropdown_button(ui, "Value", 120.).rect.height());
-            widths = (
-                row_width(ui, "Git Source Control", "F10"),
-                row_width(ui, "Git Source Control", ""),
-            );
+            widths = (row_width(ui, "Git", "F10"), row_width(ui, "Git", ""));
         })
         .textures_delta
         .clear();

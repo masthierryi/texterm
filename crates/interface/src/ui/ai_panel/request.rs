@@ -35,7 +35,13 @@ pub(super) fn context_label(b: &DocumentBuffer, span: &Range<usize>) -> String {
     )
 }
 
-type Answer = Result<(Vec<String>, String), String>;
+/// The files that went along, and the answer.
+type Answer = Result<(Attached, String), String>;
+
+struct Attached {
+    files: Vec<String>,
+    truncated: Vec<String>,
+}
 
 // A request owns its channels. Closing the tab, changing the project, clearing or
 // stopping drops who receives, and not even a late answer enters.
@@ -135,7 +141,10 @@ impl Tab {
                     .push_str(&format!("\n\nOpen file, in {}:\n", format.name()));
                 last.content.push_str(&rope.slice(range).to_string());
             }
-            let truncated = std::mem::take(&mut last.truncated);
+            let attached = Attached {
+                files: std::mem::take(&mut last.files),
+                truncated: std::mem::take(&mut last.truncated),
+            };
             if stop.load(Ordering::Acquire) {
                 return Err(strings.ai_busy_error.clone());
             }
@@ -152,7 +161,7 @@ impl Tab {
                     }
                     true
                 })
-                .map(|text| (truncated, text))
+                .map(|text| (attached, text))
         });
         self.draft.pending = Some(Pending {
             user,
@@ -180,10 +189,11 @@ impl Tab {
             Err(_) => Err(s.ai_busy_error.clone()),
         };
         match result {
-            Ok((truncated, text)) => {
+            Ok((attached, text)) => {
                 let mut assistant = Message::new("assistant", text);
                 assistant.metadata = Some(pending.metadata());
-                pending.user.truncated = truncated;
+                pending.user.files = attached.files;
+                pending.user.truncated = attached.truncated;
                 let pair = [pending.user.clone(), assistant];
                 if let Some(i) = pending.retry {
                     self.history.messages.splice(i - 1..=i, pair);

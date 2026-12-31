@@ -318,6 +318,7 @@ impl Preview {
             self.drawings.clear();
         }
         let mut builder = Builder {
+            is_reading: self.parser.is_reading,
             alignment: None,
             ui,
             style,
@@ -621,6 +622,7 @@ impl Drawing {
 }
 
 struct Builder<'a> {
+    is_reading: bool,
     alignment: Option<bool>,
     ui: &'a Ui,
     style: &'a Style<'a>,
@@ -1033,6 +1035,8 @@ impl Builder<'_> {
         let pad = (8. + px).min(width * 0.5);
         let inner = (width - 2. * pad).max(1.);
         match kind {
+            // Paper does not say what it leaves out.
+            Kind::PreambleHidden { .. } if self.is_reading => d.size = vec2(1., px),
             Kind::PreambleHidden { line_count } => {
                 let text = s.preamble_card.replace("{count}", &line_count.to_string());
                 d.parts.push((
@@ -1581,6 +1585,7 @@ mod tests {
         };
         ctx.run_ui(Default::default(), |ui| {
             let mut builder = Builder {
+                is_reading: false,
                 alignment: None, ui, style: &style, base: 16., ppp: 2.,
                 math: &mut MathCache::default(), images: &mut HashMap::new(),
                 labels: &HashMap::new(), note: 1, next_equation: 1, bibliography: &mut HashMap::new(),

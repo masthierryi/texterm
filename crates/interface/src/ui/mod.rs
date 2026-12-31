@@ -19,6 +19,7 @@ pub mod icons;
 pub mod image_conflict;
 pub mod key_field;
 pub mod keybinds_modal;
+pub mod matching;
 pub mod menu_bar;
 pub mod outline;
 pub mod pdf_cheatsheet_modal;

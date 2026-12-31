@@ -278,7 +278,7 @@ impl Action {
             Self::Compile => &strings.compile,
             Self::TogglePdf => &strings.toggle_pdf,
             Self::PdfWindow => "PDF in its own window",
-            Self::ChooseTheme => "Color theme...",
+            Self::ChooseTheme => "Theme...",
             Self::ToggleLight => "Switch between light and dark",
             Self::LiveStrip => "Live preview strip",
             Self::Sheet(PageView::Beside) => "Page beside the code",

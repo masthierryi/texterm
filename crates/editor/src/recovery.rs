@@ -1,9 +1,10 @@
 //! Gives back what was not saved if the program falls.
 //!
-//! The idea: one file for each window, written off the screen at each pause, with the
-//! text of each tab not saved yet. On opening, a file whose window no longer exists is
-//! offered back; the one of a live window is not touched. On saving everything, it
-//! disappears. In: the documents with changes. Out: recovered tabs.
+//! The idea: one file for each window, with the text of each tab not saved yet, written
+//! between two frames at most every 15 seconds, and only when something changed. On opening,
+//! a file whose window no longer exists is offered back; the one of a live window is not
+//! touched. On saving everything, it disappears. In: the documents with changes. Out:
+//! recovered tabs.
 use crate::editor::buffer::{BufferKind, DocumentBuffer, LineEnding};
 use ropey::Rope;
 use serde::{Deserialize, Serialize};
@@ -58,7 +59,10 @@ impl Session {
         }
         crate::files::write_data_file(&self.path, |out| {
             use serde::ser::{SerializeSeq, Serializer};
-            let mut serializer = serde_json::Serializer::new(out);
+            // serde_json writes a piece for each `\` and end of line: straight to the file, a
+            // text of 1 MiB took 242 ms.
+            let mut out = io::BufWriter::new(out);
+            let mut serializer = serde_json::Serializer::new(&mut out);
             let mut seq = serializer.serialize_seq(Some(entries.len()))?;
             for item in entries {
                 seq.serialize_element(&Entry {
@@ -69,7 +73,8 @@ impl Session {
                     line_ending: item.line_ending,
                 })?;
             }
-            seq.end().map_err(io::Error::other)
+            seq.end()?;
+            io::Write::flush(&mut out)
         })
     }
 }
@@ -85,6 +90,8 @@ pub struct Recovery {
     mirror: Arc<Mutex<Vec<Entry<Rope>>>>,
     pending: Vec<(Session, Vec<Entry<String>>)>,
     due: Option<Instant>,
+    /// Something in the mirror is not on the disk. The cursor alone does not count.
+    changed: bool,
 }
 
 impl Recovery {
@@ -115,6 +122,7 @@ impl Recovery {
             mirror: Default::default(),
             pending,
             due: None,
+            changed: false,
         })
     }
 
@@ -181,7 +189,12 @@ impl Recovery {
         // The copies of the rope share the memory of the editor until the next edit.
         let mut count = 0;
         for b in buffers.iter().filter(|b| b.dirty) {
+            let line_ending = Some(b.line_ending());
             if let Some(entry) = entries.get_mut(count) {
+                self.changed |= !entry.text.is_instance(b.rope())
+                    || entry.path != b.path
+                    || entry.kind != b.kind
+                    || entry.line_ending != line_ending;
                 if !entry.text.is_instance(b.rope()) {
                     entry.text = b.rope().clone();
                 }
@@ -190,24 +203,30 @@ impl Recovery {
                 }
                 entry.cursor = b.cursor;
                 entry.kind = b.kind;
-                entry.line_ending = Some(b.line_ending());
+                entry.line_ending = line_ending;
             } else {
+                self.changed = true;
                 entries.push(Entry {
                     path: b.path.clone(),
                     kind: b.kind,
                     cursor: b.cursor,
                     text: b.rope().clone(),
-                    line_ending: Some(b.line_ending()),
+                    line_ending,
                 });
             }
             count += 1;
         }
         entries.truncate(count);
+        self.changed |= old_len > count;
         if entries.is_empty() {
             if self.due.is_some() {
                 self.session.remove()?;
                 self.due = None;
             }
+            self.changed = false;
+            return Ok(None);
+        }
+        if !self.changed {
             return Ok(None);
         }
         let now = Instant::now();
@@ -215,6 +234,8 @@ impl Recovery {
         if force || old_len > entries.len() || now >= *due {
             *due = now + PERIOD;
             self.session.write(&entries)?;
+            self.changed = false;
+            return Ok(None);
         }
         Ok(Some(due.saturating_duration_since(now)))
     }
@@ -259,4 +280,65 @@ fn recovery_skips_live_sessions_and_preserves_empty_edits_and_untitled_tabs() {
     next.clean_exit();
     drop(next);
     assert!(!Recovery::open(dir.path()).unwrap().pending());
+}
+
+#[test]
+fn the_copy_is_written_only_when_something_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Recovery::open(dir.path()).unwrap();
+    let path = session.session.path.clone();
+    let mut tabs = vec![DocumentBuffer::new(None, BufferKind::Document, "ç ã é 🙂")];
+    tabs[0].replace(0..1, "a");
+    // Whether an update whose time has come writes the file.
+    let mut writes = |tabs: &[DocumentBuffer]| {
+        let _ = fs::remove_file(&path);
+        session.due = Some(Instant::now());
+        session.update(tabs, false).unwrap();
+        path.exists()
+    };
+    assert!(writes(&tabs) && !writes(&tabs));
+    tabs[0].move_to(3, false);
+    assert!(!writes(&tabs));
+    tabs[0].replace(0..0, "é");
+    assert!(writes(&tabs) && !writes(&tabs));
+    tabs[0].path = Some(dir.path().join("a.tex"));
+    assert!(writes(&tabs) && !writes(&tabs));
+    tabs.push(DocumentBuffer::new(None, BufferKind::Document, ""));
+    tabs[1].replace(0..0, "λ");
+    assert!(writes(&tabs) && !writes(&tabs));
+    tabs.pop();
+    assert!(writes(&tabs) && !writes(&tabs));
+    // A folder in the place of the file: the write fails, and is tried again.
+    let _ = fs::remove_file(&path);
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("inside"), "").unwrap();
+    tabs[0].replace(0..0, "ã");
+    session.due = Some(Instant::now());
+    assert!(session.update(&tabs, false).is_err());
+    fs::remove_dir_all(&path).unwrap();
+    session.due = Some(Instant::now());
+    session.update(&tabs, false).unwrap();
+    assert!(path.exists());
+}
+
+#[test]
+#[ignore = "Measures"]
+fn recovery_speed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut session = Recovery::open(dir.path()).unwrap();
+    let line = "A formação de \\textbf{palavras} em \\cite{silva2020}, com $x^2$ e 🙂.\n";
+    for size in [16, 256, 600, 1024] {
+        let text = line.repeat(size * 1024 / line.len());
+        let mut tabs = vec![DocumentBuffer::new(None, BufferKind::Document, &text)];
+        let mut times = Vec::new();
+        for _ in 0..40 {
+            tabs[0].replace(0..0, "a");
+            let start = Instant::now();
+            session.update(&tabs, true).unwrap();
+            times.push(start.elapsed());
+        }
+        times.sort();
+        let [median, high, worst] = [times[20], times[36], times[39]];
+        println!("{size} KiB: {median:?}, 9 in 10 under {high:?}, worst {worst:?}");
+    }
 }

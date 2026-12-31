@@ -1,4 +1,4 @@
-//! The first screen: projects, new document, first steps.
+//! The welcome page: first steps, projects and templates.
 //!
 //! It covers the window, and the open project stays behind: going back to it reads
 //! nothing again. At the left, the pages; at the right, the chosen one. `Home` keeps what
@@ -20,9 +20,9 @@ use super::{
 use crate::{
     calendar::ago,
     config::Config,
-    editor::keymap::Action,
+    editor::keymap::{Action, COMMANDS},
     format::Format,
-    i18n::{Strings, message, tr, tr_message},
+    i18n::{Strings, message, tr},
     integrations::{
         background,
         gallery::{self, Offer},
@@ -55,8 +55,10 @@ pub enum Go {
     Settings,
     OpenFolder,
     OpenFile,
-    New,
-    Temp,
+    /// The editor with nothing in it: no file and no folder.
+    Blank,
+    /// Asks for the name of a temporary document.
+    TempFile,
     File(PathBuf),
     Project(PathBuf),
     Create(Template, PathBuf),
@@ -72,8 +74,6 @@ pub struct Home {
     /// Only the templates of this format.
     format: Option<Format>,
     name: String,
-    /// The name asks for the keyboard: Enter then creates the project.
-    is_naming: bool,
     place: PathBuf,
     error: String,
     covers: Covers,
@@ -100,7 +100,6 @@ impl Home {
             chosen: 0,
             format: None,
             name: String::new(),
-            is_naming: false,
             place: documents(),
             error: written.err().map(|e| e.to_string()).unwrap_or_default(),
             covers: Covers::default(),
@@ -115,15 +114,6 @@ impl Home {
         let names = (1..).map(|n| format!("{}-{n}", tr("project")));
         let mut free = names.filter(|name| !self.place.join(name).exists());
         free.next().unwrap_or_default()
-    }
-
-    /// The page of a new project with the blank one chosen: a name and Enter are left.
-    fn start_blank(&mut self) {
-        self.page = Page::New;
-        self.format = None;
-        self.chosen = 0;
-        self.is_naming = true;
-        self.error.clear();
     }
 
     /// `has_work` says whether there is a document behind the screen to go back to.
@@ -151,9 +141,11 @@ impl Home {
                     ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
                 let p = theme::palette(c);
-                let side = unit(c, 236.).min(whole.width() * 0.36);
-                let (mut left, mut right) = whole.split_left_right_at_x(whole.left() + side);
                 let style = super::styles::active(c);
+                // The letters of the terminal are wider.
+                let side = if style.terminal_labels() { 276. } else { 256. };
+                let side = unit(c, side).min(whole.width() * 0.4);
+                let (mut left, mut right) = whole.split_left_right_at_x(whole.left() + side);
                 let frame = style.pane_frame(c, p).filter(|frame| frame.gap > 0.);
                 if let Some(frame) = frame {
                     // Two cards over the scene of the style, which shows around them.
@@ -164,13 +156,13 @@ impl Home {
                     if c.style_decorations {
                         skin.scene(b, whole);
                     }
-                    let floor = (whole.height() * 0.14).min(130.);
+                    // Under the buttons of the window; the scene shows around the cards.
                     let top = whole.top() + super::shell::toolbar_height(c) - 4.;
                     let card = |rect: Rect, left: f32, right: f32| {
                         let min = pos2(rect.left() + left, top);
-                        Rect::from_min_max(min, pos2(rect.right() - right, whole.bottom() - floor))
+                        Rect::from_min_max(min, pos2(rect.right() - right, whole.bottom() - EDGE))
                     };
-                    (left, right) = (card(left, 20., 0.), card(right, 18., 20.));
+                    (left, right) = (card(left, EDGE, 0.), card(right, EDGE, EDGE));
                     for (rect, fill) in [(left, p.panel), (right, p.bg)] {
                         if let Some(shadow) = skin.pane_shadow(p) {
                             painter.add(shadow.as_shape(rect, frame.radius));
@@ -192,11 +184,15 @@ impl Home {
                 go = ui
                     .scope_builder(inside, |ui| self.side(ui, c, has_work))
                     .inner;
-                let width = (right.width() - 64.).min(1020.);
-                let top = if whole.height() < 640. { 28. } else { 44. };
+                let width = (right.width() - 48.).min(1020.);
+                let top = match (frame.is_some(), whole.height() < 640.) {
+                    (true, _) => 16.,
+                    (_, true) => 28.,
+                    _ => 44.,
+                };
                 let page = Rect::from_min_size(
                     pos2(right.center().x - width / 2., right.top() + top),
-                    vec2(width, right.height() - top - 16.),
+                    vec2(width, right.height() - top - 12.),
                 );
                 let own = ui
                     .scope_builder(UiBuilder::new().max_rect(page), |ui| match self.page {
@@ -215,13 +211,21 @@ impl Home {
         go
     }
 
-    /// The name of the program, the pages and, below, the way back and what is installed.
-    fn side(&mut self, ui: &mut Ui, c: &Config, has_work: bool) -> Option<Go> {
+    /// The name of the program, the pages and, below, the way back and what opens first.
+    fn side(&mut self, ui: &mut Ui, c: &mut Config, has_work: bool) -> Option<Go> {
         let p = theme::palette(c);
         let mut go = None;
         let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.), Sense::hover());
-        symbol(ui.painter(), head.left_center() + vec2(28., 2.), 32., p);
-        let at = head.left_center() + vec2(56., 0.);
+        let mark = head.left_center() + vec2(28., 2.);
+        if styles::active(c).terminal_labels() {
+            let font = FontId::monospace(c.ui_font_size);
+            let logo = "+----+\n| f_ |\n+----+";
+            ui.painter()
+                .text(mark, Align2::CENTER_CENTER, logo, font, p.accent);
+        } else {
+            symbol(ui.painter(), mark, 32., p);
+        }
+        let at = head.left_center() + vec2(60., 0.);
         let title = fonts::strong(ui.ctx(), c.ui_font_size * 17. / 13.);
         ui.painter().text(
             at + vec2(0., -8.),
@@ -242,36 +246,36 @@ impl Home {
         ui.add_space(20.);
         ui.spacing_mut().item_spacing.y = 4.;
         for (page, icon, name) in [
-            (Page::Projects, "folder", "Projects"),
-            (Page::New, "plus", "New project"),
             (Page::Start, "book", "Getting started"),
+            (Page::Projects, "folder", "Projects"),
+            (Page::New, "pages", "New from template"),
         ] {
             if nav_row(ui, c, icon, name, self.page == page).clicked() {
                 self.page = page;
                 self.error.clear();
             }
         }
-        if nav_row(ui, c, "file", "New document", false).clicked() {
-            go = Some(Go::New);
+        if nav_row(ui, c, "plus", "Blank project", false).clicked() {
+            go = Some(Go::Blank);
         }
-        if nav_row(ui, c, "new_file", "Create temp file", false).clicked() {
-            go = Some(Go::Temp);
+        if nav_row(ui, c, "file", "Create temp file", false).clicked() {
+            go = Some(Go::TempFile);
         }
         if nav_row(ui, c, "settings", "Settings", false).clicked() {
             go = Some(Go::Settings);
         }
-        ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
-            for (name, _) in programs(c).collect::<Vec<_>>().into_iter().rev() {
-                let is_there = found(ui, name, c).is_some();
-                let state = tr(if is_there { "available" } else { "not found" });
-                let line = RichText::new(format!("{name}: {state}")).small();
-                ui.label(line.color(p.muted));
-            }
-            ui.add_space(10.);
-            if has_work && widgets::tool_text(ui, c, "Back to the document").clicked() {
-                go = Some(Go::Back);
-            }
-        });
+        // At the foot of the column, or right after the pages in a short window. A long
+        // name of a toggle takes two lines.
+        let row = ui.spacing().interact_size.y.max(c.ui_font_size * 2.8) + 4.;
+        let foot = row * if has_work { 3. } else { 2. } + 13.;
+        ui.add_space((ui.available_height() - foot).max(4.));
+        widgets::divider(ui);
+        if has_work && widgets::tool_text(ui, c, "Back to the document").clicked() {
+            go = Some(Go::Back);
+        }
+        let shown = "Show when no project is open";
+        widgets::toggle(ui, shown, &mut c.show_hints_on_startup);
+        widgets::toggle(ui, "Always open the last project", &mut c.open_last_project);
         go
     }
 
@@ -283,8 +287,7 @@ impl Home {
         }
         ui.horizontal_wrapped(|ui| {
             let buttons = ["Open folder", "Open file"].map(|text| widgets::tool_width(ui, c, text));
-            let new = ["Blank project", "New project"].map(|text| widgets::tool_width(ui, c, text));
-            let used = buttons.iter().chain(&new).sum::<f32>() + 5. * ui.spacing().item_spacing.x;
+            let used = buttons.iter().sum::<f32>() + 3. * ui.spacing().item_spacing.x;
             let field = egui::TextEdit::singleline(&mut self.filter)
                 .id_salt("home_filter")
                 .hint_text(tr("Filter by name or folder"))
@@ -296,12 +299,6 @@ impl Home {
             }
             if widgets::tool_text(ui, c, "Open file").clicked() {
                 go = Some(Go::OpenFile);
-            }
-            if widgets::tool_text(ui, c, "Blank project").clicked() {
-                self.start_blank();
-            }
-            if widgets::primary(ui, c, "New project").clicked() {
-                self.page = Page::New;
             }
         });
         ui.add_space(12.);
@@ -354,19 +351,18 @@ impl Home {
         go
     }
 
-    /// No project yet: four ways to begin, the size of a hand.
+    /// No project yet: three ways to begin, the size of a hand.
     fn first_time(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
         let p = theme::palette(c);
         let mut go = None;
         ui.weak(tr(
-            "Start from a blank document or a template, or open an existing folder or file.",
+            "Start from a template, or open an existing folder or file.",
         ));
         ui.add_space(24.);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = Vec2::splat(16.);
             for (index, (icon, name)) in [
-                ("plus", "Blank project"),
-                ("pages", "From a template"),
+                ("pages", "New from template"),
                 ("folder", "Open folder"),
                 ("file", "Open file"),
             ]
@@ -394,9 +390,8 @@ impl Home {
                 });
                 if response.clicked() {
                     match index {
-                        0 => self.start_blank(),
-                        1 => self.page = Page::New,
-                        2 => go = Some(Go::OpenFolder),
+                        0 => self.page = Page::New,
+                        1 => go = Some(Go::OpenFolder),
                         _ => go = Some(Go::OpenFile),
                     }
                 }
@@ -405,19 +400,19 @@ impl Home {
         go
     }
 
-    /// The templates at the left; at the right, the name and the place of the chosen one.
+    /// The templates, and the name and the place of the chosen one: beside them or, in a
+    /// narrow window, in two lines below.
     fn new_project(&mut self, ui: &mut Ui, c: &Config) -> Option<Go> {
-        headline(ui, c, "New project");
+        headline(ui, c, "New from template");
         let area = ui.available_rect_before_wrap();
         let is_wide = area.width() > 700.;
-        let form = 292_f32.min(area.width());
         let (grid, side) = if is_wide {
-            let edge = area.right() - form;
+            let edge = area.right() - 292.;
             let (grid, side) = area.split_left_right_at_x(edge - 16.);
             (grid.with_max_x(edge - 32.), side.with_min_x(edge))
         } else {
-            let edge = area.bottom() - 250.;
-            area.split_top_bottom_at_y(edge)
+            let form = 2. * (unit(c, 32.) + 8.) + 8.;
+            area.split_top_bottom_at_y(area.bottom() - form)
         };
         let is_back = ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true)));
         if is_back {
@@ -428,7 +423,10 @@ impl Home {
             .scope_builder(UiBuilder::new().max_rect(grid), |ui| self.gallery(ui, c))
             .inner;
         let accepted = ui
-            .scope_builder(UiBuilder::new().max_rect(side), |ui| self.form(ui, c))
+            .scope_builder(UiBuilder::new().max_rect(side), |ui| match is_wide {
+                true => self.form(ui, c),
+                false => self.short_form(ui, c),
+            })
             .inner;
         let template = self.templates.get(self.chosen)?;
         if !create && !accepted {
@@ -446,20 +444,19 @@ impl Home {
         let formats: Vec<Format> = Format::all_awake()
             .filter(|format| self.templates.iter().any(|t| t.format == *format))
             .collect();
-        if formats.len() > 1 {
-            let mut names = vec![("All", "")];
-            names.extend(formats.iter().map(|format| (format.name(), "")));
-            let now = self
-                .format
-                .and_then(|f| formats.iter().position(|o| *o == f));
-            let now = now.map_or(0, |i| i + 1);
-            let height = unit(c, 28.);
-            if let Some(i) = segmented(ui, c, "formats", &names, now, height) {
-                self.format = i.checked_sub(1).map(|i| formats[i]);
+        ui.horizontal_wrapped(|ui| {
+            if formats.len() > 1 {
+                let mut names = vec![("All", "")];
+                names.extend(formats.iter().map(|format| (format.name(), "")));
+                let now = self
+                    .format
+                    .and_then(|f| formats.iter().position(|o| *o == f));
+                let now = now.map_or(0, |i| i + 1);
+                let height = unit(c, 28.);
+                if let Some(i) = segmented(ui, c, "formats", &names, now, height) {
+                    self.format = i.checked_sub(1).map(|i| formats[i]);
+                }
             }
-            ui.add_space(8.);
-        }
-        ui.horizontal(|ui| {
             self.ask_for_more(ui, c);
             if widgets::tool_text(ui, c, "Open the templates folder").clicked() {
                 let folder = templates::folder();
@@ -470,7 +467,7 @@ impl Home {
                 }
             }
         });
-        ui.add_space(12.);
+        ui.add_space(8.);
         let shown: Vec<usize> = (0..self.templates.len())
             .filter(|i| self.format.is_none_or(|f| self.templates[*i].format == f))
             .collect();
@@ -483,19 +480,19 @@ impl Home {
             .auto_shrink(false)
             .show(ui, |ui| {
                 self.offers(ui, c);
+                if shown.is_empty() {
+                    ui.weak(tr("The templates folder is empty."));
+                }
                 let gap = 14.;
                 ui.spacing_mut().item_spacing = Vec2::splat(gap);
                 let room = ui.available_width() - 10.;
-                let columns = (((room + gap) / 196.) as usize).max(2);
+                let columns = (((room + gap) / 172.) as usize).max(2);
                 let width = ((room + gap) / columns as f32 - gap).floor();
                 for row in shown.chunks(columns) {
                     ui.horizontal(|ui| {
                         for &i in row {
                             let template = &self.templates[i];
-                            let cover = match template.is_blank() {
-                                true => None,
-                                false => self.covers.get(&template.path, pixels(ui, width)),
-                            };
+                            let cover = self.covers.get(&template.path, pixels(ui, width));
                             let is_on = i == self.chosen;
                             let card = template_card(ui, c, template, cover, width, is_on);
                             if card.clicked() {
@@ -551,13 +548,13 @@ impl Home {
                     self.chosen = found.unwrap_or(self.chosen);
                     self.error.clear();
                 }
-                Err(reason) => self.error = tr_message(&reason),
+                Err(reason) => self.error = crate::privacy::message(&reason),
             }
         }
         let offers = match &self.more.offers {
             None => return,
             Some(Err(reason)) => {
-                ui.colored_label(theme::palette(c).error, tr_message(reason));
+                ui.colored_label(theme::palette(c).error, crate::privacy::message(reason));
                 return;
             }
             Some(Ok(offers)) => offers,
@@ -588,53 +585,17 @@ impl Home {
         let Some(template) = self.templates.get(self.chosen).cloned() else {
             return false;
         };
+        let soft = theme::palette(c).soft;
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
         ui.heading(tr(&template.name));
-        let extension = template.format.extension();
         ui.weak(tr(&template.about));
         ui.add_space(14.);
-        ui.label(
-            RichText::new(tr("Name"))
-                .small()
-                .color(theme::palette(c).soft),
-        );
-        let margin = vec2(10., 7.);
-        let name = egui::TextEdit::singleline(&mut self.name)
-            .id_salt("project_name")
-            .margin(margin)
-            .desired_width(f32::INFINITY);
-        let name = ui.add(name);
-        if std::mem::take(&mut self.is_naming) {
-            name.request_focus();
-        }
-        let is_enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.label(RichText::new(tr("Name")).small().color(soft));
+        let is_enter = self.name_field(ui, f32::INFINITY);
         ui.add_space(8.);
-        ui.label(
-            RichText::new(tr("Location"))
-                .small()
-                .color(theme::palette(c).soft),
-        );
-        ui.horizontal(|ui| {
-            let mut place = self.place.display().to_string();
-            let width = ui.available_width() - unit(c, 32.) - 8.;
-            let edit = egui::TextEdit::singleline(&mut place)
-                .id_salt("project_place")
-                .margin(margin)
-                .desired_width(width);
-            if ui.add(edit).changed() {
-                self.place = place.into();
-            }
-            if super::shell::icon_button(ui, c, "folder", tr("Select folder"), false).clicked()
-                && let Some(dialog) = crate::desktop::file_dialog()
-                && let Some(folder) = dialog.set_directory(&self.place).pick_folder()
-            {
-                self.place = folder;
-                self.name = self.free_name();
-            }
-        });
-        let main = Path::new("main").with_extension(extension);
-        let main = self.place.join(self.name.trim()).join(main);
-        let path = RichText::new(main.display().to_string());
+        ui.label(RichText::new(tr("Location")).small().color(soft));
+        ui.horizontal(|ui| self.place_field(ui, c));
+        let path = RichText::new(self.target(&template));
         ui.label(path.small().color(theme::palette(c).muted));
         if !self.error.is_empty() {
             super::dialogs::modal_callout(ui, c, true, |ui| {
@@ -645,11 +606,83 @@ impl Home {
         super::shell::wide_button(ui, c, "Create project").clicked() || is_enter
     }
 
+    /// The same in two lines, which leave the room to the templates.
+    fn short_form(&mut self, ui: &mut Ui, c: &Config) -> bool {
+        let Some(template) = self.templates.get(self.chosen).cloned() else {
+            return false;
+        };
+        let p = theme::palette(c);
+        let mut is_enter = false;
+        ui.add_space(8.);
+        ui.horizontal(|ui| {
+            is_enter = self.name_field(ui, ui.available_width() * 0.35);
+            self.place_field(ui, c);
+        });
+        let line = Layout::right_to_left(Align::Center);
+        let size = vec2(ui.available_width(), unit(c, 32.));
+        let clicked = ui.allocate_ui_with_layout(size, line, |ui| {
+            let button = widgets::primary(ui, c, "Create project");
+            let (text, color) = match self.error.is_empty() {
+                true => (self.target(&template), p.muted),
+                false => (self.error.clone(), p.error),
+            };
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                let text = RichText::new(&text).small().color(color);
+                ui.add(egui::Label::new(text).truncate());
+            });
+            button.clicked()
+        });
+        clicked.inner || is_enter
+    }
+
+    /// The main file that would be written.
+    fn target(&self, template: &Template) -> String {
+        let main = Path::new("main").with_extension(template.format.extension());
+        let main = self.place.join(self.name.trim()).join(main);
+        crate::privacy::shown(main)
+    }
+
+    /// Whether Enter was pressed in it.
+    fn name_field(&mut self, ui: &mut Ui, width: f32) -> bool {
+        let field = egui::TextEdit::singleline(&mut self.name)
+            .id_salt("project_name")
+            .hint_text(tr("Name"))
+            .margin(FIELD)
+            .desired_width(width);
+        ui.add(field).lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+    }
+
+    fn place_field(&mut self, ui: &mut Ui, c: &Config) {
+        let mut place = self.place.display().to_string();
+        let width = ui.available_width() - unit(c, 32.) - 8.;
+        let edit = widgets::path_field(ui, "project_place", &mut place, |field| {
+            field
+                .hint_text(tr("Location"))
+                .margin(FIELD)
+                .desired_width(width)
+        });
+        if edit.changed() {
+            self.place = place.into();
+        }
+        if super::shell::icon_button(ui, c, "folder", tr("Select folder"), false).clicked()
+            && let Some(dialog) = crate::desktop::file_dialog()
+            && let Some(folder) = dialog.set_directory(&self.place).pick_folder()
+        {
+            self.place = folder;
+            self.name = self.free_name();
+        }
+    }
+
     /// Says why what was asked did not work.
     pub fn fail(&mut self, error: String) {
         self.error = error;
     }
 }
+
+/// What shows of the scene of a style around the cards.
+const EDGE: f32 = 8.;
+/// Inside the fields of a new project.
+const FIELD: Vec2 = vec2(10., 7.);
 
 /// The folder where a project is born: Documents, or the home one.
 fn documents() -> PathBuf {
@@ -753,7 +786,7 @@ fn project_row(ui: &mut Ui, c: &Config, own: &Recent, covers: &mut Covers) -> Op
         ink,
         room,
     );
-    let folder = own.path.display().to_string();
+    let folder = crate::privacy::shown(&own.path);
     let folder = if is_there {
         folder
     } else {
@@ -866,7 +899,6 @@ fn template_card(
     }
     let space = Rect::from_min_size(rect.min, vec2(width, picture)).shrink(1.);
     let icon = match template.format {
-        _ if template.is_blank() => "plus",
         Format::Latex => "tex",
         Format::Typst => "typst",
         _ => "markdown",
@@ -906,7 +938,7 @@ fn recent_link(ui: &mut Ui, path: &Path) -> bool {
         .unwrap_or(path.as_os_str())
         .to_string_lossy();
     ui.add(egui::Button::selectable(false, name.as_ref()).truncate())
-        .on_hover_text(path.display().to_string())
+        .on_hover_text(crate::privacy::shown(path))
         .clicked()
 }
 
@@ -976,34 +1008,77 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings, home: &Home)
                     settings_modal::module_toggle(ui, c, module);
                 }
                 ui.weak(tr(
-                    "An inactive module uses no memory. The full list is in Settings > Modules.",
+                    "An inactive module has no controls in the interface. The full list is in Settings > Modules.",
                 ));
             });
             part(ui, "Main shortcuts", &mut |ui| {
+                function_keys(ui, &look, s, keys);
+                ui.add_space(6.);
                 for action in [
-                    Action::Compile,
-                    Action::TogglePreview,
                     Action::Palette,
                     Action::Quick,
                     Action::Tree,
-                    Action::TogglePdf,
+                    Action::TogglePreview,
                     Action::SaveVersion,
                     Action::Settings,
-                    Action::Cheatsheets,
                 ] {
-                    let chord = keys.active_chord(action, c.inline_preview);
+                    let chord = keys.active_chord(action, false);
                     let chord = chord.split('|').next().unwrap_or_default().trim();
-                    if action.is_awake(c.modules) && !chord.is_empty() {
-                        shortcut(ui, c, action.label(s), chord);
+                    if action.is_awake(look.modules) && !chord.is_empty() {
+                        shortcut(ui, &look, action.label(s), chord);
                     }
                 }
             });
-            part(ui, "Startup", &mut |ui| {
-                let text = "Show this screen when no document is open";
-                widgets::toggle(ui, text, &mut c.show_hints_on_startup);
-            });
         });
     go
+}
+
+/// F1 to F11 in three groups, as on the keyboard, each with the command it has now.
+fn function_keys(ui: &mut Ui, c: &Config, s: &Strings, keys: &Bindings) {
+    let of_key = |key: &str| {
+        let mut all = COMMANDS.iter().filter(|a| a.is_awake(c.modules));
+        all.find(|a| {
+            keys.active_chord(**a, false)
+                .split('|')
+                .any(|k| k.trim() == key)
+        })
+    };
+    let show = |ui: &mut Ui, group: std::ops::RangeInclusive<u8>| {
+        ui.spacing_mut().item_spacing.y = 0.;
+        for key in group.map(|n| format!("F{n}")) {
+            if let Some(action) = of_key(&key) {
+                key_line(ui, c, &key, action.label(s));
+            }
+        }
+    };
+    let groups = [1..=4, 5..=8, 9..=11];
+    if ui.available_width() < unit(c, 480.) {
+        for group in groups {
+            show(ui, group);
+            ui.add_space(6.);
+        }
+        return;
+    }
+    ui.columns(3, |columns| {
+        for (ui, group) in columns.iter_mut().zip(groups) {
+            show(ui, group);
+        }
+    });
+}
+
+/// `F5  Compile`.
+fn key_line(ui: &mut Ui, c: &Config, key: &str, label: &str) {
+    let p = theme::palette(c);
+    let size = vec2(ui.available_width(), c.ui_font_size * 1.6);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let at = rect.left_center();
+    let left = c.ui_font_size * 2.4;
+    let strong = egui::TextStyle::Button.resolve(ui.style());
+    line(ui, at, key, strong, p.accent, left);
+    let label = tr(label).trim_end_matches("...");
+    let room = rect.width() - left;
+    line(ui, at + vec2(left, 0.), label, font, p.fg, room);
 }
 
 /// A program: where it is, or where it comes from.
@@ -1012,16 +1087,19 @@ fn program(ui: &mut Ui, c: &Config, name: &str, found: Option<PathBuf>, url: &st
     let height = ui.spacing().interact_size.y;
     ui.horizontal(|ui| {
         ui.set_min_height(height);
-        let (dot, _) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
-        let color = if found.is_some() {
-            p.success
-        } else {
-            p.warning
+        let (color, mark) = match found.is_some() {
+            true => (p.success, "[ok]"),
+            false => (p.warning, "[--]"),
         };
-        ui.painter().circle_filled(dot.center(), 3.5, color);
+        if styles::active(c).terminal_labels() {
+            ui.label(RichText::new(mark).color(color));
+        } else {
+            let (dot, _) = ui.allocate_exact_size(vec2(8., 8.), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, color);
+        }
         ui.label(name);
         if let Some(path) = found {
-            let path = RichText::new(path.display().to_string()).small();
+            let path = RichText::new(crate::privacy::shown(path)).small();
             ui.add(egui::Label::new(path.color(p.muted)).truncate());
         } else {
             ui.label(RichText::new(tr("Not installed")).color(p.soft));
@@ -1036,7 +1114,7 @@ fn program(ui: &mut Ui, c: &Config, name: &str, found: Option<PathBuf>, url: &st
 
 fn shortcut(ui: &mut Ui, c: &Config, label: &str, chord: &str) {
     let p = theme::palette(c);
-    let size = vec2(ui.available_width(), ui.spacing().interact_size.y);
+    let size = vec2(ui.available_width(), c.ui_font_size * 1.6);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
     let label = tr(label).trim_end_matches("...");
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -1078,7 +1156,7 @@ fn style_cards(ui: &mut Ui, c: &mut Config) {
                 let corners = [true; 4];
                 let round = card_radius(c);
                 ui.painter()
-                    .add(widgets::corner_masks(space, round, p.bg, corners));
+                    .add(widgets::corner_masks(space, round, |_| p.bg, corners));
                 let is_on = c.ui_style == *id;
                 let ring = match (is_on, response.hovered()) {
                     (true, _) => (2., p.hot),

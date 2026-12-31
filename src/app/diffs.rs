@@ -79,7 +79,12 @@ impl Texterm {
             "Discard unapplied resolutions?",
             |ui| {
                 modal_callout(ui, &self.config, true, |ui| {
-                    ui.add(egui::Label::new(&self.diffs.views[i].document.relative_path).wrap());
+                    ui.add(
+                        egui::Label::new(crate::privacy::shown(
+                            &self.diffs.views[i].document.relative_path,
+                        ))
+                        .wrap(),
+                    );
                 });
                 Footer {
                     danger: "Discard",
@@ -349,7 +354,8 @@ impl Texterm {
             Source::Git(_) => match &self.git {
                 Some(g) if self.config.has(Module::Git) => {
                     if let Some(Err(error)) = &g.last {
-                        ui.colored_label(crate::theme::palette(&self.config).error, error);
+                        let color = crate::theme::palette(&self.config).error;
+                        ui.colored_label(color, crate::privacy::message(error));
                     }
                     g.blocked(&access).or_else(|| {
                         if g.busy() {

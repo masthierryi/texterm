@@ -25,7 +25,7 @@ impl Texterm {
         let room = bar.with_max_x(right_edge - 8.);
         let most = MENU * self.config.ui_font_size;
         let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
-            self.menu_button(ui, show_menu, most);
+            self.menu_button(ui, show_menu, false, most);
         });
         self.command_center(ui, room.with_min_x(left_edge + 8.), asked);
     }
@@ -59,7 +59,7 @@ impl Texterm {
                 .stroke((1., p.strong))
                 .truncate();
             let find = ui.add_sized([width, unit(c, 24.)], button);
-            let tip = self.tip(Action::Quick, "Finds any command, file or symbol");
+            let tip = self.tip(Action::Quick, "Finds any command, file, section or text");
             if find.on_hover_text(tip).clicked() {
                 asked.action = Some(Action::Quick);
             }
@@ -113,7 +113,10 @@ impl Texterm {
             ("split", Action::TogglePdf, self.show_pdf),
             ("bolt", Action::CompileOnSave, c.auto_compile_on_save),
         ] {
-            let is_there = action.is_awake(c.modules) && action.fits(self.format());
+            let compiles = [Action::Compile, Action::DraftRun, Action::CompileOnSave];
+            let is_there = action.is_awake(c.modules)
+                && action.fits(self.format())
+                && (self.shows_compile() || !compiles.contains(&action));
             if !is_there || ui.available_width() < unit(c, 32.) {
                 continue;
             }

@@ -10,7 +10,6 @@ use egui::{Align2, Color32 as C, Sense};
 use ui::styles::blocks;
 
 /// The width, with text at 13, from which each piece fits.
-const ROOM_FOR_MENU: f32 = 970.;
 const ROOM_FOR_FINDER: f32 = 1140.;
 const ROOM_FOR_RECIPE: f32 = 1320.;
 const ROOM_FOR_SWITCH: f32 = 825.;
@@ -18,11 +17,6 @@ const ROOM_FOR_SWITCH: f32 = 825.;
 const WHITE: C = C::WHITE;
 const GOLD: C = C::from_rgb(255, 210, 106);
 const RED: C = C::from_rgb(255, 126, 100);
-
-/// Whether the menu needs a line of its own.
-pub(in crate::app) fn is_narrow(width: f32, c: &Config) -> bool {
-    width < unit(c, ROOM_FOR_MENU)
-}
 
 /// Text with a shadow of one pixel, cut where its column ends.
 fn label(ui: &Ui, r: Rect, text: &str, color: C, right: bool) {
@@ -52,7 +46,13 @@ fn copy_button(ui: &Ui, r: Rect, tip: &str) -> bool {
 }
 
 impl Texterm {
-    pub(super) fn blocks_toolbar(&mut self, ui: &mut Ui, show_menu: bool, asked: &mut Asked) {
+    pub(super) fn blocks_toolbar(
+        &mut self,
+        ui: &mut Ui,
+        show_menu: bool,
+        separate: bool,
+        asked: &mut Asked,
+    ) {
         let bar = ui.max_rect();
         let width = bar.width() * 13. / self.config.ui_font_size;
         let is_document = self.active().kind == BufferKind::Document;
@@ -87,11 +87,9 @@ impl Texterm {
         });
         let room = bar.with_max_x(right_edge - 8.);
         let most = 32. * self.config.ui_font_size;
-        let is_wide = width >= ROOM_FOR_MENU;
         let left_edge = left_side(ui, &self.config.clone(), room, |ui| {
-            // A narrow window has the menu in a line of its own.
-            if !self.menu_button(ui, show_menu && is_wide, most) && !show_menu {
-                asked.action = asked.action.or(self.project_names(ui, width));
+            if !self.menu_button(ui, show_menu, separate, most) && !show_menu {
+                asked.action = asked.action.or(self.project_name(ui));
             }
         });
         let free = Rect::from_x_y_ranges(left_edge + 8.0..=right_edge - 8., bar.y_range());
@@ -107,6 +105,7 @@ impl Texterm {
     pub(super) fn blocks_room(&mut self, ui: &mut Ui, c: &Config, command: bool) -> Option<Rect> {
         let mut gauges = None;
         let mut action = None;
+        let alpha = ui::styles::backdrop::pane_base(c).a();
         let side = |panel: egui::Panel, size: f32| {
             panel
                 .resizable(false)
@@ -121,7 +120,15 @@ impl Texterm {
                 70.
             };
             action = side(egui::Panel::bottom("blocks_hud"), height)
-                .show(ui, |ui| self.blocks_hud(ui, command, &mut gauges))
+                .show(ui, |ui| {
+                    let (painter, rect) = (ui.painter(), ui.max_rect());
+                    if c.style_decorations {
+                        blocks::floor(painter, rect, alpha);
+                    } else {
+                        blocks::plain_floor(painter, rect, alpha);
+                    }
+                    self.blocks_hud(ui, command, &mut gauges)
+                })
                 .inner;
         }
         let room = ui.available_rect_before_wrap();
@@ -140,7 +147,10 @@ impl Texterm {
                 if self.sees(Panel::Menu) {
                     place.min.y -= 8.;
                 }
-                blocks::outside(ui.painter(), place, is_right);
+                // Through a translucent window the glass of the style is seen instead.
+                if c.style_decorations && alpha == 255 {
+                    blocks::outside(ui.painter(), place, is_right);
+                }
             }
         }
         if let Some(action) = action {
@@ -156,7 +166,6 @@ impl Texterm {
         gauges: &mut Option<Rect>,
     ) -> Option<Action> {
         let r = ui.max_rect();
-        blocks::floor(ui.painter(), r);
         let inventory = self.sees(Panel::LeftBar);
         let status = self.sees(Panel::Status) && self.config.show_status_bar;
         let compact = r.height() < 65.;
@@ -254,7 +263,9 @@ impl Texterm {
                 .on_hover_text(format!("{count}  -  {} / 100", total % 100));
         }
         let expanded = self.config.show_problems_panel;
-        if !self.sees(Panel::Problems)
+        // The chat would float over the welcome page.
+        if self.home.is_some()
+            || !self.sees(Panel::Problems)
             || (!expanded && (!self.config.show_status_bar || !self.sees(Panel::Status)))
         {
             return;
@@ -438,7 +449,7 @@ impl Texterm {
                             format!("{}  {}", d.location(None), crate::i18n::tr_message(text)),
                         )
                     } else if text.is_empty() {
-                        (tr("System"), WHITE, self.document_state().1)
+                        (tr("System"), WHITE, self.document_state())
                     } else {
                         let found = self
                             .issues

@@ -1105,7 +1105,9 @@ fn build(
                     })
             })
         {
-            return Err(io::Error::other(tr("Unsafe host build settings")));
+            return Err(io::Error::other(tr(
+                "Unsafe settings to compile on the host",
+            )));
         }
     }
     job.tools = Tools::resolve(config, steps, control)?;

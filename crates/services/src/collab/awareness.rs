@@ -133,6 +133,12 @@ pub fn mentions(text: &str, name: &str) -> bool {
     })
 }
 
+/// A cursor that is lost comes back in the next notice, and a line does not: only the limit
+/// of the connection counts for it.
+pub fn is_chat(frame: &Frame) -> bool {
+    serde_json::from_slice::<ChatLine>(&frame.payload).is_ok()
+}
+
 pub fn relay(id: u64, mut frame: Frame) -> Option<Frame> {
     if let Ok(line) = serde_json::from_slice::<ChatLine>(&frame.payload) {
         frame.payload = serde_json::to_vec(&line.clean()?).ok()?;

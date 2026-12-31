@@ -16,7 +16,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
     }
     if query(ui).is_empty() {
         ui.weak(tr(
-            "An inactive module uses no memory, runs no background work and has no controls in the interface. Changes take effect immediately after saving.",
+            "An inactive module runs no background work and has no controls in the interface. The memory of an idle window barely changes, because a module is only loaded when first used. Changes take effect immediately after saving.",
         ));
     }
     for group in groups {
@@ -53,7 +53,10 @@ pub(in crate::ui) fn module_toggle(ui: &mut Ui, c: &mut Config, module: Module) 
         crate::ui::widgets::toggle(ui, info.name, &mut on);
     });
     if is_last {
-        let why = "At least one of LaTeX, Typst and Markdown must remain active.";
+        let why = match module {
+            Module::Fast => "Fast Mode is the only active view of the only active format.",
+            _ => "At least one of LaTeX, Typst and Markdown must remain active.",
+        };
         button.response.on_disabled_hover_text(tr(why));
     }
     if on != c.modules.is_set(module) {

@@ -544,10 +544,25 @@ fn painters() -> &'static [(&'static str, &'static dyn UiStyle)] {
     &ALL
 }
 
-/// Blocks and TUI open with the menu in sight and keep that choice apart.
+/// The colors of the status line. The accent fills it only in the themes made for the style:
+/// with another theme the line is as neutral as the panels.
+pub fn status_palette(c: &Config) -> Palette {
+    let p = crate::theme::palette(c);
+    let (own, _) = active(c).themes();
+    match own.contains(&crate::theme::current(c)) && c.accent_color.is_none() {
+        true => p,
+        false => Palette {
+            accent: p.frame,
+            ..p
+        },
+    }
+}
+
+/// Blocks and TUI open with the menu in sight and keep that choice apart. Code always has it.
 pub fn menu_mode(c: &Config) -> &str {
     match active(c) {
         s if !s.has_shell() => &c.tui_menu_bar_mode,
+        s if s.code() => "always",
         s if s.blocks() => &c.blocks_menu_bar_mode,
         _ => &c.menu_bar_mode,
     }

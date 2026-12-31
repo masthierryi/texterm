@@ -19,7 +19,9 @@ use tokio_tungstenite::{
 };
 
 pub const CHUNK_SIZE: usize = 128 * 1024;
-const MAX_MESSAGE: usize = CHUNK_SIZE + 10;
+/// A text goes whole in one frame: a file of 16 MiB, with room for its history and comments.
+const TEXT_SIZE: usize = 32 * 1024 * 1024;
+const HEADER: usize = 10;
 
 pub const AUTH_REVOKED: u16 = 4001;
 pub const VERSION_MISMATCH: u16 = 4002;
@@ -28,10 +30,11 @@ pub const FRAME_TOO_LARGE: u16 = 4004;
 pub const FORBIDDEN_ROLE: u16 = 4005;
 pub const INVALID_FRAME: u16 = 4006;
 
+/// The largest of the kinds: the library does not know them. `receive` checks each one.
 fn limits() -> WebSocketConfig {
     WebSocketConfig::default()
-        .max_frame_size(Some(MAX_MESSAGE))
-        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(TEXT_SIZE + HEADER))
+        .max_message_size(Some(TEXT_SIZE + HEADER))
 }
 
 #[repr(u8)]
@@ -45,6 +48,16 @@ pub enum FrameKind {
     Comment = 5,
     BundleMeta = 6,
     BundleChunk = 7,
+}
+
+impl FrameKind {
+    /// The bytes that fit in the payload.
+    pub fn limit(self) -> usize {
+        match self {
+            Self::SyncText => TEXT_SIZE,
+            _ => CHUNK_SIZE,
+        }
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -66,7 +79,7 @@ impl fmt::Debug for Frame {
 
 impl Frame {
     fn validate(&self) -> io::Result<()> {
-        if self.payload.len() > CHUNK_SIZE
+        if self.payload.len() > self.kind.limit()
             || (self.kind == FrameKind::BundleChunk && self.transfer_id.is_none())
         {
             return Err(io::ErrorKind::InvalidData.into());
@@ -112,7 +125,7 @@ impl Frame {
             }
             _ => return Err(io::ErrorKind::InvalidData.into()),
         };
-        if bytes.len() > MAX_MESSAGE {
+        if payload.len() > kind.limit() {
             return Err(io::ErrorKind::InvalidData.into());
         }
         let frame = Self {
@@ -354,8 +367,10 @@ impl Transport for WebSocketTransport {
             };
             match message {
                 Message::Binary(data) => {
-                    let header = if data.get(1) == Some(&1) { 10 } else { 2 };
-                    if data.len() > CHUNK_SIZE + header {
+                    let header = if data.get(1) == Some(&1) { HEADER } else { 2 };
+                    let is_text = data.first() == Some(&(FrameKind::SyncText as u8));
+                    let limit = if is_text { TEXT_SIZE } else { CHUNK_SIZE };
+                    if data.len() > limit + header {
                         return self.reject(FRAME_TOO_LARGE).await;
                     }
                     return Frame::decode(&data).map(Some);
@@ -384,6 +399,14 @@ mod tests {
         for bad in [&[][..], &[8, 0], &[1, 2], &[1, 1, 0], &[7, 0]] {
             assert!(Frame::decode(bad).is_err());
         }
-        assert!(Frame::decode(&vec![0; MAX_MESSAGE + 1]).is_err());
+        for tag in 0..7 {
+            let is_text = tag == FrameKind::SyncText as u8;
+            let limit = if is_text { TEXT_SIZE } else { CHUNK_SIZE };
+            let mut bytes = vec![0; limit + 2];
+            bytes[0] = tag;
+            assert!(Frame::decode(&bytes).is_ok());
+            bytes.push(0);
+            assert!(Frame::decode(&bytes).is_err());
+        }
     }
 }

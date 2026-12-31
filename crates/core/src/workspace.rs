@@ -1,5 +1,7 @@
-//! Local desktop and project views. Store paths and viewport coordinates only.
-//! Documents always come from disk or the separate unsaved-work recovery journal.
+//! Where the person left the window and each project, to come back to the same place.
+//!
+//! The idea: only paths and viewport coordinates are stored. Documents always come from disk
+//! or the separate unsaved-work recovery journal.
 use crate::files::{folders::config_dir, write_data_file};
 use serde::{Deserialize, Serialize};
 use std::{io, path::PathBuf};

@@ -36,7 +36,7 @@ const READING_LIMIT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn pdf_state(stale: bool, errors: bool) -> Option<String> {
     if errors {
-        Some("PDF · build errors".into())
+        Some("PDF · compilation errors".into())
     } else if stale {
         Some("stale PDF".into())
     } else {

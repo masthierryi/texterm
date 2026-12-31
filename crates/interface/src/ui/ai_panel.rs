@@ -42,14 +42,19 @@ struct AttachmentEstimate {
     names: Vec<String>,
     chars: usize,
     truncated: Vec<String>,
+    /// The names that are files.
+    found: Vec<String>,
     due: Option<std::time::Instant>,
-    pending: Option<Receiver<(usize, Vec<String>)>>,
+    pending: Option<Receiver<Sizes>>,
 }
+/// The characters, the files that were cut and all the files.
+type Sizes = (usize, Vec<String>, Vec<String>);
 impl AttachmentEstimate {
     fn update(&mut self, ctx: &egui::Context, root: Option<&Path>, names: Vec<String>) {
         if self.names != names {
             *self = Self {
                 names,
+                found: std::mem::take(&mut self.found),
                 ..Self::default()
             };
             if !self.names.is_empty() {
@@ -68,24 +73,27 @@ impl AttachmentEstimate {
                 self.pending = Some(background(ctx, move || {
                     let mut chars = 0;
                     let mut truncated = Vec::new();
+                    let mut found = Vec::new();
                     for name in names {
                         if let Some((body, cut)) = ai::attachment(&root, &name) {
                             chars += body.chars().count();
                             if cut {
-                                truncated.push(name);
+                                truncated.push(name.clone());
                             }
+                            found.push(name);
                         }
                     }
-                    (chars, truncated)
+                    (chars, truncated, found)
                 }));
             }
         }
         if let Some(rx) = &self.pending
-            && let Ok((chars, truncated)) = rx.try_recv()
+            && let Ok((chars, truncated, found)) = rx.try_recv()
         {
             self.pending = None;
             self.chars = chars;
             self.truncated = truncated;
+            self.found = found;
         }
     }
 }
@@ -200,6 +208,16 @@ struct Draft {
     include_context: Option<bool>,
     excerpt: Option<Excerpt>,
     confirm_clear: bool,
+}
+impl Draft {
+    /// The files that will go along. A typed name that is not one stays as text.
+    fn attached(&self) -> Vec<String> {
+        let mut known = self.files.clone();
+        let typed = ai::mentions(&self.prompt);
+        let found = self.estimate.found.iter();
+        known.extend(found.filter(|name| typed.contains(name)).cloned());
+        ai::attachments(&self.prompt, &known)
+    }
 }
 struct Tab {
     id: u64,
@@ -540,7 +558,7 @@ impl Panel {
                 tab.draft.estimate.update(
                     ui.ctx(),
                     self.root.as_deref(),
-                    ai::attachments(&tab.draft.prompt, &tab.draft.files),
+                    ai::candidates(&tab.draft.prompt, &tab.draft.files),
                 );
             }
             let mut composer = Composer {
@@ -682,13 +700,7 @@ impl Composer<'_> {
         if !busy {
             let context =
                 context_span(b, tab.include_context(c)).map(|r| request::context_label(b, &r));
-            if let Some(remove) = chips(
-                ui,
-                c,
-                ai::attachments(&tab.draft.prompt, &tab.draft.files),
-                context.as_deref(),
-                true,
-            ) {
+            if let Some(remove) = chips(ui, c, tab.draft.attached(), context.as_deref(), true) {
                 match remove {
                     Chip::File(name) => {
                         tab.draft.files.retain(|f| f != &name);
@@ -982,7 +994,7 @@ fn conversation(
             }
             if let Some(err) = &tab.draft.error {
                 dialogs::modal_callout(ui, c, true, |ui| {
-                    ui.colored_label(theme::palette(c).error, err);
+                    ui.colored_label(theme::palette(c).error, crate::privacy::message(err));
                 });
             }
             action

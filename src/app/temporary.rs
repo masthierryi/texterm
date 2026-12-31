@@ -1,4 +1,6 @@
-//! Collect a name and format, then open the new temporary document like any local tab.
+//! The dialog of a new temporary document.
+//!
+//! The idea: it asks for a name and a format, and then the document is like any local tab.
 use super::*;
 use crate::ui::dialogs::{Choice, Footer, modal_shell};
 
@@ -45,7 +47,8 @@ impl Texterm {
                 form.error = e.to_string();
             }
             if !form.error.is_empty() {
-                ui.colored_label(crate::theme::palette(c).error, &form.error);
+                let color = crate::theme::palette(c).error;
+                ui.colored_label(color, crate::privacy::message(&form.error));
             }
             let blocked = form.name.trim().is_empty();
             Footer {

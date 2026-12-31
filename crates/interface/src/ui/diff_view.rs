@@ -279,10 +279,12 @@ impl DiffView {
             .error
             .or(blocked)
             .or((pending > 0).then_some("Resolve all pending hunks before applying."));
+        // Outside the project the name is the whole path.
+        let name = crate::privacy::shown(&doc.relative_path);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 5.;
-            ui.add(egui::Label::new(RichText::new(&doc.relative_path).strong()).wrap())
-                .on_hover_text(&doc.relative_path);
+            ui.add(egui::Label::new(RichText::new(&name).strong()).wrap())
+                .on_hover_text(&name);
             ui.label(
                 RichText::new(format!(" {title} "))
                     .background_color(p.accent.gamma_multiply(0.16))

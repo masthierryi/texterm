@@ -58,7 +58,7 @@ connect](configuration.md#zotero-and-mendeley)).
 ## 3. Typst
 
 1. Create a blank Typst project.
-2. Turn on **Compiler > Auto-compile (on save)** and **File > Auto-Save**. The PDF follows what you
+2. Turn on **Compilation > Compile on save** and **File > Auto-Save**. The PDF follows what you
    type, because the `typst` program stays open between one build and the next.
 3. The same shortcuts write the marks of Typst: `Ctrl+B` puts `*…*`, and `Alt+T` edits `#table`.
 
@@ -68,7 +68,7 @@ connect](configuration.md#zotero-and-mendeley)).
 
 1. Create `notes.md`. Fast Mode shows it formatted: titles, lists, tasks, tables, code, formulas and
    notes.
-2. `F5` makes the PDF with Pandoc. The engine and the style (GitHub, academic or yours) are in
+2. `F5` makes the PDF with Pandoc. The engine and the appearance (GitHub, academic or yours) are in
    **Settings > Typst and Markdown**.
 3. The PDF supports a subset of HTML in Markdown. Leave blank lines around Markdown blocks inside tags.
 
@@ -87,7 +87,7 @@ Text with a <mark>highlight</mark> and H<sub>2</sub>O.
 ```
 
 In a PDF, `<details>` always shows its contents, with the summary in bold. A centered
-`<div>` centers its contents. The GitHub style changes the appearance. The PDF engine
+`<div>` centers its contents. The GitHub appearance changes the look of the page. The PDF engine
 determines how the document is drawn.
 
 | PDF engine | HTML and custom styles |

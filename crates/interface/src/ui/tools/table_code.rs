@@ -22,6 +22,25 @@ pub(super) const COLORS: [(&str, &str, [u8; 3]); 8] = [
     ("blue", "blue", [0, 116, 217]),
     ("violet", "purple", [177, 13, 201]),
 ];
+/// Arguments of `table` and of `figure` in Typst that the window does not show. They go
+/// back to the text as they came.
+const KEPT: [&str; 6] = [
+    "inset",
+    "fill",
+    "gutter",
+    "column-gutter",
+    "row-gutter",
+    "rows",
+];
+const FIGURE: [&str; 7] = [
+    "kind",
+    "supplement",
+    "placement",
+    "scope",
+    "gap",
+    "numbering",
+    "outlined",
+];
 const TABULARS: [&str; 5] = ["tabularx", "tabular*", "tabular", "longtable", "tblr"];
 
 /// Bold, italic and underline, as each format writes them.
@@ -248,6 +267,8 @@ impl Table {
             found = Self::read_tabular(text).map(|table| (table, Format::Latex));
         } else if text.contains("table(") {
             found = Self::read_typst(text).map(|table| (table, Format::Typst));
+        } else if let Some(table) = Self::matrix_in(text.trim().trim_matches('$').trim(), format) {
+            found = Some((table, format));
         } else if let Some(table) = Self::read_matrix(text) {
             found = Some((table, format));
         } else if let Some(table) = Self::read_pipes(text) {
@@ -356,6 +377,24 @@ impl Table {
         Some(self)
     }
 
+    /// Reads a text that is only a matrix, and that the grid would write back the same. The
+    /// cells stay in LaTeX, as the window of formulas.
+    pub(super) fn matrix_in(text: &str, format: Format) -> Option<Self> {
+        let latex = match format {
+            Format::Typst => typst_math::to_latex(text)?,
+            _ => text.to_owned(),
+        };
+        let table = Self::read_matrix(&latex)?;
+        let Mode::Matrix(kind) = table.mode else {
+            return None;
+        };
+        let bare = |text: &str| -> String {
+            let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+            text.replace("\\\\\\end", "\\end")
+        };
+        (bare(&table.matrix(kind, "")) == bare(&latex)).then_some(table)
+    }
+
     /// Reads a matrix, alone or between `$`.
     fn read_matrix(text: &str) -> Option<Self> {
         let (kind, body) = MATRICES.iter().enumerate().find_map(|(i, name)| {
@@ -442,6 +481,16 @@ impl Table {
             let part = text.trim().strip_prefix(name)?.trim_start();
             Some(part.strip_prefix(':')?.trim().to_owned())
         };
+        // `[a][b]` after a call are arguments too.
+        let blocks = |mut rest: &str| -> Option<Vec<String>> {
+            let mut parts = Vec::new();
+            while rest.starts_with('[') {
+                let (_, after) = call(rest)?;
+                parts.push(rest[..rest.len() - after.len()].to_owned());
+                rest = after;
+            }
+            Some(parts)
+        };
         let mut table = Self::new(1, 1, Format::Typst);
         table.lines = Lines::All;
         table.has_header = false;
@@ -458,6 +507,7 @@ impl Table {
             let part = part.trim();
             if part.is_empty() {
             } else if let Some(value) = named("columns", part) {
+                let written = value.clone();
                 let count = match value.strip_prefix('(') {
                     Some(_) => {
                         table.width = match value.contains("fr") {
@@ -472,7 +522,12 @@ impl Table {
                     None => value.parse().ok()?,
                 };
                 table.columns = vec!['l'; count.clamp(1, LIMIT)];
+                table.kept.columns = Some((table.columns.len(), table.width, written));
             } else if let Some(value) = named("align", part) {
+                if value.contains("=>") {
+                    return None;
+                }
+                table.kept.align = value.clone();
                 aligns = match value.starts_with('(') {
                     true => call(&value)?.0.iter().map(|name| letter(name)).collect(),
                     false => vec![letter(&value)],
@@ -481,14 +536,22 @@ impl Table {
                 table.lines = match value.as_str() {
                     "none" => Lines::None,
                     value if value.contains("x: none") => Lines::Rows,
-                    _ => table.lines,
+                    _ => {
+                        table.kept.stroke = value;
+                        table.lines
+                    }
                 };
             } else if part.starts_with("table.hline") {
                 table.lines = Lines::Books;
             } else if let Some(rest) = part.strip_prefix("table.header") {
                 table.has_header = true;
-                let inside = call(rest)?.0.into_iter().rev();
-                waiting.extend(inside.map(str::to_owned));
+                let (inside, rest) = match rest.starts_with('(') {
+                    true => call(rest)?,
+                    false => (vec![], rest),
+                };
+                let mut inside: Vec<_> = inside.into_iter().map(str::to_owned).collect();
+                inside.extend(blocks(rest)?);
+                waiting.extend(inside.into_iter().rev());
             } else if let Some(rest) = part.strip_prefix("table.cell") {
                 let (options, body) = if rest.starts_with('(') {
                     call(rest)?
@@ -501,19 +564,24 @@ impl Table {
                         cell.columns = count.parse().ok()?;
                     } else if let Some(count) = named("rowspan", option) {
                         cell.rows = count.parse().ok()?;
-                    } else if let Some(color) = named("fill", option) {
-                        cell.fill = COLORS
+                    } else if let Some(color) = named("fill", option)
+                        && let Some(known) = COLORS
                             .iter()
-                            .position(|(_, typst, _)| color.starts_with(typst));
+                            .position(|(_, typst, _)| color == format!("{typst}.lighten(80%)"))
+                    {
+                        cell.fill = Some(known);
+                    } else if !option.trim().is_empty() {
+                        cell.options.push(option.trim().to_owned());
                     }
                 }
                 cells.push(cell);
             } else if part.starts_with('[') {
                 cells.push(Cell::from_code(Format::Typst, content(part)?));
-            } else if named("inset", part).is_none()
-                && named("fill", part).is_none()
-                && named("gutter", part).is_none()
-            {
+            } else if part.len() > 1 && part.starts_with('$') && part.ends_with('$') {
+                cells.push(Cell::from_code(Format::Typst, part));
+            } else if KEPT.iter().any(|name| named(name, part).is_some()) {
+                table.kept.arguments.push(part.to_owned());
+            } else {
                 // Code that generates cells: only Typst knows what comes out.
                 return None;
             }
@@ -522,6 +590,7 @@ impl Table {
         for (i, column) in table.columns.iter_mut().enumerate() {
             *column = aligns.get(i % aligns.len().max(1)).copied().unwrap_or('l');
         }
+        table.kept.aligned = table.columns.clone();
         // Each cell goes to the first place no other covers.
         table.cells.clear();
         let mut taken: Vec<Vec<bool>> = Vec::new();
@@ -552,12 +621,22 @@ impl Table {
             }
             table.cells[row][column] = cell;
         }
-        table.is_float = text.contains("figure(");
-        if let Some(at) = text.find("caption:") {
-            let rest = &text[at..];
-            table.is_caption_below = !rest.contains("position: top");
-            let body = rest.find('[').and_then(|at| content(&rest[at..]));
-            table.caption = body.unwrap_or_default().trim().to_owned();
+        let figure = text.find("figure(").filter(|start| *start < at);
+        table.is_float = figure.is_some();
+        for part in match figure {
+            Some(start) => call(&text[start + "figure".len()..])?.0,
+            None => vec![],
+        } {
+            let part = part.trim();
+            if let Some(value) = named("caption", part) {
+                table.is_caption_below = !value.contains("position: top");
+                let body = value.find('[').and_then(|at| content(&value[at..]));
+                table.caption = body?.trim().to_owned();
+            } else if FIGURE.iter().any(|name| named(name, part).is_some()) {
+                table.kept.figure.push(part.to_owned());
+            } else if !part.is_empty() && !part.starts_with("table(") {
+                return None;
+            }
         }
         let label = text.trim_end().strip_suffix('>');
         let label = label.and_then(|text| text.rsplit_once('<'));
@@ -655,11 +734,19 @@ impl Table {
             _ => "left",
         };
         let columns = match self.width {
+            width
+                if let Some((columns, kept, code)) = &self.kept.columns
+                    && (*columns, *kept) == (count, width) =>
+            {
+                code.clone()
+            }
             Width::Line if count == 1 => "(1fr,)".to_owned(),
             Width::Line => format!("({})", vec!["1fr"; count].join(", ")),
             _ => count.to_string(),
         };
-        let align = if self.columns.iter().all(|align| *align == self.columns[0]) {
+        let align = if !self.kept.align.is_empty() && self.kept.aligned == self.columns {
+            self.kept.align.clone()
+        } else if self.columns.iter().all(|align| *align == self.columns[0]) {
             name(&self.columns[0]).to_owned()
         } else {
             let names: Vec<_> = self.columns.iter().map(name).collect();
@@ -667,10 +754,12 @@ impl Table {
         };
         let mut lines = vec![format!("columns: {columns},"), format!("align: {align},")];
         match self.lines {
-            Lines::All => {}
+            Lines::All if self.kept.stroke.is_empty() => {}
+            Lines::All => lines.push(format!("stroke: {},", self.kept.stroke)),
             Lines::Rows => lines.push("stroke: (x: none, y: 0.5pt),".into()),
             _ => lines.push("stroke: none,".into()),
         }
+        lines.extend(self.kept.arguments.iter().map(|part| format!("{part},")));
         let has_rules = self.lines == Lines::Books;
         if has_rules {
             lines.push("table.hline(),".into());
@@ -690,6 +779,9 @@ impl Table {
                 if let Some(color) = cell.fill {
                     options.push(format!("fill: {}.lighten(80%)", COLORS[color].1));
                 }
+                let kept = cell.options.iter();
+                let kept = kept.filter(|part| cell.fill.is_none() || !part.starts_with("fill"));
+                options.extend(kept.cloned());
                 row.push(match options.is_empty() {
                     true => body,
                     false => format!("table.cell({}){body}", options.join(", ")),
@@ -725,7 +817,9 @@ impl Table {
             label => format!(" <{label}>"),
         };
         let table = lines.join("\n    ");
-        format!("#figure(\n  table(\n    {table}\n  ),\n{caption}){label}")
+        let kept = self.kept.figure.iter().map(|part| format!("  {part},\n"));
+        let kept: String = kept.collect();
+        format!("#figure(\n  table(\n    {table}\n  ),\n{caption}{kept}){label}")
     }
 
     fn latex_code(&self) -> (String, Vec<&'static str>) {
@@ -870,7 +964,7 @@ impl Table {
 
 /// `(a, b)rest` of Typst: the parts between commas, and what comes after. Inside `[…]`
 /// only the brackets count, because the rest is text.
-fn call(text: &str) -> Option<(Vec<&str>, &str)> {
+pub(super) fn call(text: &str) -> Option<(Vec<&str>, &str)> {
     let mut parts = Vec::new();
     let mut open: Vec<char> = Vec::new();
     let (mut start, mut escaped, mut in_text) = (1, false, false);

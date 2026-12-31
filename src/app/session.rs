@@ -67,8 +67,7 @@ impl Texterm {
                 let path = path.canonicalize().unwrap_or_else(|_| path.clone());
                 root.as_ref()
                     .and_then(|root| path.strip_prefix(root).ok())
-                    .unwrap_or(&path)
-                    .to_string_lossy()
+                    .map_or_else(|| crate::privacy::shown(&path), crate::privacy::shown)
                     .replace('\\', "/")
             })
             .collect()
@@ -361,6 +360,41 @@ impl Texterm {
         ctx.request_repaint();
     }
 
+    /// Receives what the session sent and tells who is not looking. The idea: it draws
+    /// nothing, and so it also runs with the window minimized.
+    pub(super) fn hear_session(&mut self, ctx: &Context) {
+        let previous_error = self.collaboration.error;
+        let lines = self.collaboration.unread();
+        let comments = self.session_chat.unread_news;
+        self.collaboration
+            .poll(ctx, self.project.project_root.as_deref());
+        if let Some(error) = self.collaboration.error
+            && previous_error != Some(error)
+        {
+            self.notices = Some(error.to_owned());
+        }
+        let Some((presence, me)) = self.collaboration.conversation() else {
+            return;
+        };
+        self.session_chat.watch(&self.buffers, &me);
+        let lines = presence.unread.saturating_sub(lines);
+        let comments = self.session_chat.unread_news.saturating_sub(comments);
+        let is_focused = ctx.input(|i| i.raw.focused);
+        if lines + comments == 0 || (is_focused && self.session_chat.open) {
+            return;
+        }
+        let of_others = presence.chat.iter().rev().filter(|line| !line.is_mine);
+        let texts = of_others.map(|line| &line.chat).take(lines);
+        let news = self.session_chat.news.iter().rev();
+        let mut texts = texts.chain(news.map(|(_, _, text)| text).take(comments));
+        if !is_focused && texts.any(|text| crate::collab::awareness::mentions(text, &me)) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            ));
+        }
+        self.sound(crate::sounds::Sound::News);
+    }
+
     /// Applies what the session sent.
     pub(super) fn poll_session(&mut self, ctx: &Context) {
         if !self.config.has(Module::Collab) {
@@ -369,16 +403,7 @@ impl Texterm {
         if std::mem::take(&mut self.collaboration.end_requested) {
             self.end_host(true, ctx);
         }
-        let previous_error = self.collaboration.error;
-        self.collaboration
-            .poll(ctx, self.project.project_root.as_deref());
-        if let Some((_, me)) = self.collaboration.conversation() {
-            let before = self.session_chat.unread_news;
-            self.session_chat.watch(&self.buffers, &me);
-            if self.session_chat.unread_news > before {
-                self.sound(crate::sounds::Sound::News);
-            }
-        }
+        self.hear_session(ctx);
         let file =
             self.session_chat
                 .show(ctx, &self.config, &mut self.collaboration, &self.project);
@@ -396,11 +421,6 @@ impl Texterm {
             self.session_chat.focus = true;
         }
         self.poll_session_copy(ctx);
-        if let Some(error) = self.collaboration.error
-            && previous_error != Some(error)
-        {
-            self.notices = Some(error.to_owned());
-        }
         self.tree.collaboration(
             self.collaboration.running(),
             self.collaboration.tree_online(),

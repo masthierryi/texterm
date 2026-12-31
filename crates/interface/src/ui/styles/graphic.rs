@@ -160,6 +160,10 @@ pub trait Skin: Sync {
     fn window(&self, _: &egui::Context, _: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
         Shape::rect_filled(rect, 0., fill)
     }
+    /// The colour of `window` at one point, for the pieces outside a round corner.
+    fn window_at(&self, _: Palette, _whole: Rect, _at: egui::Pos2, fill: Color32) -> Color32 {
+        fill
+    }
     /// Behind the start page. The styles with space between the panes have one.
     fn scene(&self, b: Brush, rect: Rect) {
         b.painter
@@ -572,11 +576,11 @@ impl UiStyle for Graphic {
         unbracket(label).to_owned()
     }
     fn badge(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
-        let ink = self.0.status_ink(crate::theme::palette(c));
+        let ink = self.0.status_ink(super::status_palette(c));
         status_item(ui, c, &unbracket(text).replace("] [", " "), ink)
     }
     fn mode_block(&self, ui: &mut Ui, c: &Config, text: &str) -> Response {
-        let ink = self.0.status_ink(crate::theme::palette(c));
+        let ink = self.0.status_ink(super::status_palette(c));
         status_item(ui, c, text, ink)
     }
     /// The name on the left and the switch on the right edge; in a row with other things

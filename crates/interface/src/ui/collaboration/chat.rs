@@ -195,39 +195,7 @@ impl Chat {
         let id = Id::new("session_chat_field");
         let mut wants_focus = std::mem::take(&mut self.focus);
         let has_focus = ui.memory(|m| m.has_focus(id));
-        let found = self
-            .calling()
-            .map(|call| places.find(&call))
-            .unwrap_or_default();
-        let mut picked = None;
-        if !found.is_empty() {
-            self.choice = self.choice.min(found.len() - 1);
-            let taken = |key| has_focus && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
-            if taken(Key::ArrowDown) {
-                self.choice = (self.choice + 1) % found.len();
-            }
-            if taken(Key::ArrowUp) {
-                self.choice = (self.choice + found.len() - 1) % found.len();
-            }
-            if taken(Key::Tab) || taken(Key::Enter) {
-                picked = Some(self.choice);
-            }
-            ui.add_space(4.);
-            for (row, text) in found.iter().enumerate() {
-                let mark = Some(Some(row == self.choice));
-                if widgets::row(ui, text, "", mark).clicked() {
-                    picked = Some(row);
-                }
-            }
-        }
-        if let Some(row) = picked {
-            // `@ma` becomes `@Maria `.
-            let start = self.draft.rfind('@').unwrap_or(0);
-            self.draft.truncate(start);
-            self.draft += &format!("@{} ", found[row]);
-            self.choice = 0;
-            wants_focus = true;
-        }
+        wants_focus |= pick_call(ui, &mut self.draft, &mut self.choice, places, has_focus);
         let is_sent = has_focus
             && ui.input_mut(|i| !i.modifiers.shift && i.consume_key(Modifiers::NONE, Key::Enter));
         if has_focus && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -251,31 +219,23 @@ impl Chat {
                 .clicked();
         });
         if wants_focus || clicked {
-            // One goes on typing at the end, whatever was clicked.
-            let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
-            let end = egui::text::CCursor::new(self.draft.chars().count());
-            let end = egui::text::CCursorRange::one(end);
-            state.cursor.set_char_range(Some(end));
-            egui::TextEdit::store_state(ui.ctx(), id, state);
-            ui.memory_mut(|m| m.request_focus(id));
+            type_at_end(ui.ctx(), id, &self.draft);
         }
         let is_sent = (is_sent || clicked) && !self.draft.trim().is_empty();
         is_sent.then(|| std::mem::take(&mut self.draft))
     }
 
-    /// The name typed after an `@`, at the end of the text.
-    fn calling(&self) -> Option<String> {
-        let (before, call) = self.draft.rsplit_once('@')?;
-        let is_start = before.chars().last().is_none_or(char::is_whitespace);
-        (is_start && !call.contains(char::is_whitespace)).then(|| call.to_owned())
-    }
-
     /// What arrived, for some seconds, near the corner of the window.
     fn note(&mut self, ctx: &egui::Context, c: &Config, me: &str) {
-        let Some((until, author, text)) = &self.arrived else {
+        let Some((until, author, text)) = &mut self.arrived else {
             return;
         };
-        let left = *until - ctx.input(|i| i.time);
+        let (now, is_focused) = ctx.input(|i| (i.time, i.focused));
+        if !is_focused {
+            // It waits for who is in another window.
+            *until = now + NOTE_TIME;
+        }
+        let left = *until - now;
         if left <= 0. {
             self.arrived = None;
             return;
@@ -293,7 +253,7 @@ impl Chat {
                     .stroke((1.5, color))
                     .show(ui, |ui| {
                         ui.set_max_width(c.ui_font_size * 22.);
-                        ui.label(RichText::new(author).strong().color(color));
+                        ui.label(RichText::new(&*author).strong().color(color));
                         let short: String = text.chars().take(140).collect();
                         ui.add(egui::Label::new(short).wrap().selectable(false));
                     });
@@ -309,11 +269,66 @@ impl Chat {
     }
 }
 
+/// The name typed after an `@`, at the end of the text.
+fn calling(draft: &str) -> Option<&str> {
+    let (before, call) = draft.rsplit_once('@')?;
+    let is_start = before.chars().last().is_none_or(char::is_whitespace);
+    (is_start && !call.contains(char::is_whitespace)).then_some(call)
+}
+
+/// The list that an `@` at the end of `draft` opens, for the chat and the comments. Says
+/// whether one was chosen; it comes before the field, which would take its keys.
+pub(super) fn pick_call(
+    ui: &mut Ui,
+    draft: &mut String,
+    choice: &mut usize,
+    places: &Places,
+    has_focus: bool,
+) -> bool {
+    let found = calling(draft).map(|call| places.find(call));
+    let found = found.unwrap_or_default();
+    if found.is_empty() {
+        return false;
+    }
+    *choice = (*choice).min(found.len() - 1);
+    let taken = |key| has_focus && ui.input_mut(|i| i.consume_key(Modifiers::NONE, key));
+    if taken(Key::ArrowDown) {
+        *choice = (*choice + 1) % found.len();
+    }
+    if taken(Key::ArrowUp) {
+        *choice = (*choice + found.len() - 1) % found.len();
+    }
+    let mut picked = (taken(Key::Tab) || taken(Key::Enter)).then_some(*choice);
+    ui.add_space(4.);
+    for (row, text) in found.iter().enumerate() {
+        let mark = Some(Some(row == *choice));
+        if widgets::row(ui, text, "", mark).clicked() {
+            picked = Some(row);
+        }
+    }
+    let Some(row) = picked else { return false };
+    // `@ma` becomes `@Maria `.
+    draft.truncate(draft.rfind('@').unwrap_or(0));
+    *draft += &format!("@{} ", found[row]);
+    *choice = 0;
+    true
+}
+
+/// One goes on typing at the end, whatever was clicked.
+pub(super) fn type_at_end(ctx: &egui::Context, id: Id, draft: &str) {
+    let mut state = egui::TextEdit::load_state(ctx, id).unwrap_or_default();
+    let end = egui::text::CCursor::new(draft.chars().count());
+    let end = egui::text::CCursorRange::one(end);
+    state.cursor.set_char_range(Some(end));
+    egui::TextEdit::store_state(ctx, id, state);
+    ctx.memory_mut(|m| m.request_focus(id));
+}
+
 /// How long the notice of a new message stays, in seconds.
 const NOTE_TIME: f64 = 7.;
 
 /// Who and what a message may point to with `@`.
-struct Places {
+pub(super) struct Places {
     names: Vec<String>,
     files: Vec<(String, PathBuf)>,
     clicked: Option<PathBuf>,
@@ -334,10 +349,18 @@ impl Places {
                     .is_some_and(|n| n.as_encoded_bytes().starts_with(b"."))
         };
         let files = project.entries.iter().filter(is_shown).filter_map(short);
-        let joined = |name: String| name.split_whitespace().collect::<Vec<_>>().join(".");
         Self {
             files: files.collect(),
+            ..Self::people(names)
+        }
+    }
+
+    /// Only the people, for a comment.
+    pub(super) fn people(names: Vec<String>) -> Self {
+        let joined = |name: String| name.split_whitespace().collect::<Vec<_>>().join(".");
+        Self {
             names: names.into_iter().map(joined).collect(),
+            files: Vec::new(),
             clicked: None,
         }
     }
@@ -422,7 +445,7 @@ fn bubble(
 }
 
 /// A line of a message, with the files and the people it points to in color.
-fn message(ui: &mut Ui, places: &mut Places, line: &str, accent: Color32) {
+pub(super) fn message(ui: &mut Ui, places: &mut Places, line: &str, accent: Color32) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.;
         let mut plain_text = String::new();
@@ -483,13 +506,8 @@ fn names_and_files_are_called_and_long_texts_cut_between_words() {
     assert_eq!(places.find("conc"), ["Maria.Conceição"]);
     assert_eq!(places.find("introducao"), ["caps/introdução.tex"]);
     assert!(mentions("oi @Maria.Conceição", "Maria Conceição"));
-    let mut chat = Chat {
-        draft: "veja @intro".into(),
-        ..Default::default()
-    };
-    assert_eq!(chat.calling().as_deref(), Some("intro"));
-    chat.draft = "ana@casa".into();
-    assert_eq!(chat.calling(), None);
+    assert_eq!(calling("veja @intro"), Some("intro"));
+    assert_eq!(calling("ana@casa"), None);
     let text = "ação 🙂 ".repeat(50);
     let cut = parts(&text, 60);
     assert!(cut.len() > 5 && cut.iter().all(|part| part.chars().count() <= 60));

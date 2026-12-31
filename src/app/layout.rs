@@ -6,7 +6,6 @@
 //! does not touch the settings.
 use super::*;
 use crate::panels::{Hide, Panel, Side};
-use egui::Color32;
 use ui::styles::{PaneFrame, graphic::Brush};
 
 /// What the panels of a frame share while they are laid out.
@@ -114,10 +113,16 @@ impl Panes {
         }
     }
 
-    /// The panels with round corners. The window behind them is cut in rectangles, so
-    /// that a translucent panel does not become twice opaque: each corner gets back the
-    /// part outside the curve.
-    pub(super) fn surfaces(&self, window: Color32, ctx: &Context) -> Vec<egui::Shape> {
+    /// The window behind the panels. It is cut where they are, so that a translucent panel
+    /// does not become twice opaque; each corner keeps the part outside the curve.
+    pub(super) fn backdrop(&self, area: Rect, ctx: &Context, config: &Config) -> egui::Shape {
+        let rects: Vec<_> = self.rects.iter().map(|(rect, _)| *rect).collect();
+        let radius = self.frame.map_or(0., |frame| frame.radius);
+        ui::widgets::background_around(area, &rects, radius, self.canvas, ctx, config)
+    }
+
+    /// The panels with round corners, and their shadow.
+    pub(super) fn surfaces(&self, ctx: &Context) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
         };
@@ -143,8 +148,6 @@ impl Panes {
             if is_viewer {
                 (corners.sw, corners.se) = (0, 0);
             }
-            let cut = [true, true, !is_viewer, !is_viewer];
-            shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
             shapes.push(
                 self.skin
                     .pane_fill(ctx, rect, corners, fill, is_tool && self.decorations),
@@ -221,10 +224,20 @@ impl Texterm {
             .collect()
     }
 
+    /// The outline leaves the list when it goes below the tree, in the same column. Says
+    /// whether it does.
+    fn take_outline(&self, docks: &mut Vec<(Panel, Side)>) -> bool {
+        let is_column = |(panel, side): &(Panel, Side)| *panel == Panel::Tree && !side.is_row();
+        if !self.config.panels.is_outline_with_tree() || !docks.iter().any(is_column) {
+            return false;
+        }
+        let before = docks.len();
+        docks.retain(|(panel, _)| *panel != Panel::Outline);
+        docks.len() < before
+    }
+
     /// Lays out and paints all the panels.
     pub(super) fn workspace(&mut self, ui: &mut Ui, ctx: &Context, show_menu: bool) {
-        let background =
-            ui::styles::backdrop::pane_base(self.settings.as_ref().unwrap_or(&self.config));
         let style = ui::styles::active(&self.config);
         // A thick border can never cover the content, so it increases the margin.
         let padding = (self.config.padding + self.config.border_width)
@@ -261,7 +274,8 @@ impl Texterm {
                 // The status line of the TUI stays below the text, beside the columns.
                 let is_command = self.vim.mode == VimMode::Command;
                 let has_status = !has_shell && (seen.show_status_bar || is_command);
-                let docks = self.docks();
+                let mut docks = self.docks();
+                let is_shared = self.take_outline(&mut docks);
                 let first_row = docks.iter().position(|(_, side)| side.is_row());
                 let first_row = first_row.unwrap_or(docks.len());
                 let mut dropup_open = false;
@@ -288,6 +302,9 @@ impl Texterm {
                         &docks[index + 1..],
                     );
                     match split.pane {
+                        Panel::Tree if is_shared => {
+                            self.tree_and_outline(ui, ctx, &mut panes, split)
+                        }
                         Panel::Tree => self.tree_panel(ui, ctx, &mut panes, split),
                         Panel::Outline => self.outline_panel(ui, ctx, &mut panes, split),
                         Panel::Chat => self.chat_panel(ui, ctx, &mut panes, split),
@@ -324,19 +341,11 @@ impl Texterm {
                 }
                 self.center_panel(ui, &mut panes, topbar, tabs);
             });
-        let holes = panes.rects.iter().map(|(rect, _)| *rect);
-        let holes: Vec<_> = holes.chain([panes.canvas]).collect();
-        ui.painter().set(
-            backdrop,
-            ui::widgets::background_around(
-                frame.response.rect,
-                holes,
-                ctx,
-                self.settings.as_ref().unwrap_or(&self.config),
-            ),
-        );
+        let shown = self.settings.as_ref().unwrap_or(&self.config);
+        let window = panes.backdrop(frame.response.rect, ctx, shown);
+        ui.painter().set(backdrop, window);
         ui.painter()
-            .set(surfaces, egui::Shape::Vec(panes.surfaces(background, ctx)));
+            .set(surfaces, egui::Shape::Vec(panes.surfaces(ctx)));
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain_around(
@@ -374,6 +383,28 @@ impl Texterm {
                 self.split_drag = Some(drag);
             }
         }
+    }
+
+    /// The tree above and the outline below. The divider of the column belongs to the tree,
+    /// and the one between the two to the outline.
+    fn tree_and_outline(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
+        let column = match split.side {
+            Side::Left => egui::Panel::left("tree_column"),
+            _ => egui::Panel::right("tree_column"),
+        };
+        let column = column.resizable(false).show_separator_line(false);
+        let column = column.exact_size(split.size).frame(UiFrame::NONE);
+        column.show(ui, |ui| {
+            let bounds = ui.available_rect_before_wrap();
+            let place = (Panel::Outline, Side::Bottom);
+            let low = Divider::new(place, bounds, &self.config, self.project.splits, &[]);
+            self.outline_panel(ui, ctx, panes, low);
+            let mut rest = split;
+            (rest.side, rest.size) = (Side::Top, ui.available_height());
+            self.tree_panel(ui, ctx, panes, rest);
+        });
+        panes.dividers.retain(|own| own.pane != Panel::Tree);
+        panes.dividers.push(split);
     }
 
     fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
@@ -485,7 +516,7 @@ impl Texterm {
 
     fn problems_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
         let main = self.build_path();
-        let mut hide_user = self.config.log_hide_user;
+        let mut hide_user = self.config.hide_user;
         let (close, jump) = panes.dock(ui, split, Margin::ZERO, |ui| {
             ui.set_clip_rect(ui.clip_rect().intersect(split.bounds));
             ui::problems_panel::panel(
@@ -498,9 +529,9 @@ impl Texterm {
                 main.as_deref().and_then(Path::parent),
             )
         });
-        if hide_user != self.config.log_hide_user {
+        if hide_user != self.config.hide_user {
             let mut config = self.config.clone();
-            config.log_hide_user = hide_user;
+            config.hide_user = hide_user;
             self.persist(config, ctx);
         }
         if close {

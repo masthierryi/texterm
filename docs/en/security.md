@@ -33,7 +33,7 @@ is not trusted.
 | The relay of a direct session | Read or change the text | It only passes sealed packets; the key of the host is in the invite. It does see addresses, times and sizes |
 | A guest who only reads | Write | Each invite has a role, checked on every message |
 | A guest who writes | Leave the folder of the project | Every name goes through `confined_path`: no `..`, absolute path, symbolic link, reserved name of Windows, `.git`, `.texterm`, `.latexmkrc` or `texmf.cnf`; no two names that differ only in case |
-| A guest who writes | Exhaust the computer | 16 MiB for each file, 128 MiB for the project, messages of 128 KiB, 32 a second |
+| A guest who writes | Exhaust the computer | 16 MiB for each file, 128 MiB for the project, messages of 32 MiB for a text and 128 KiB for the rest, 32 a second |
 | A former guest | Come back | Changing the invite puts out who used the old one |
 
 ### Builds by the host (`--host-compile`)

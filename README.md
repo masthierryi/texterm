@@ -33,6 +33,37 @@
 
 **You see the document while you write it.** Formulas, tables, figures, theorems and citations are drawn in the text itself, without compiling. Put the cursor in one and its code comes back.
 
+## Is texterm for me?
+
+> **Coming from Overleaf?** You prefer working locally, compiling on your own machine and keeping your projects available offline. You want to avoid cloud compilation time limits.
+
+> **Coming from VS Code + LaTeX Workshop?** You want a workspace dedicated to scientific writing, with LaTeX tools, visual table editing and previews already integrated.
+
+> **Coming from TeXstudio?** You already enjoy a dedicated LaTeX editor, but you also write in Typst and Markdown and would like a consistent experience across all three formats.
+
+> **Coming from Vim + Zathura?** You a minimal interface. You want Vim keybindings alongside integrated previews, visual tools and project management.
+
+## How does texterm compare?
+
+| Feature | texterm | TeXstudio | VS Code + LaTeX | Overleaf |
+|---|---|---|---|---|
+| Native app (no Electron/browser) | ✅ Rust | ✅ | — | — |
+| LaTeX / Typst / Markdown | ✅ / ✅ / ✅ | ✅ / — / — | ✅ / ◐ / ✅ | ✅ / ◐ / ◐ |
+| In-place preview without TeX (Fast Mode) | ✅ | — | ◐ | ◐ |
+| PDF + SyncTeX | ✅ Improved | ✅ | ✅ | ✅ |
+| Clean out-of-source builds | ✅ | ◐ | ◐ | N/A |
+| Real-time collab (self-hosted/CRDT) | ✅ | — | ◐ Live Share | ◐ |
+| Zero-install / cloud collab | — | — | ◐ | ✅ |
+| Git + local history | ✅ | — | ✅ | ◐ paid |
+| Vim + TUI/Modern GUI | ✅ | — | ◐ | ◐ |
+| Deep customization (TOML/Rust) | ✅ | ◐ | ✅ | ◐ |
+| Track changes / WYSIWYG | ◐ / — | — | ◐ / — | ✅ / ✅ |
+| Maturity / platforms | Win/Linux tested; macOS exp. | Win/Mac/Linux | Win/Mac/Linux | Web |
+
+**Legend:** ✅ native/complete · ◐ partial/extension/experimental · — not available.
+
+# Features
+
 ## Improved SyncTex 
 
 Double-click a word in the PDF and the cursor goes to that word. Not to its line: to the word. It works the other way too, and [99.8 % of the words land exactly](docs/en/performance.md#jumps), measured with real TeX.
@@ -134,3 +165,4 @@ The core is meant to be read in a weekend: each file starts by saying what it so
 [masthierryi](https://github.com/masthierryi) created texterm and leads it. Development is assisted by AI (GPT, Claude and Gemini); the author reviews and tests the work. The division into crates and most of `0.5` and `0.6` were written with Claude.
 
 [MIT](LICENSE) or [Apache 2.0](LICENSE-APACHE), as you prefer. The work of others that comes with it is in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES.md).
+

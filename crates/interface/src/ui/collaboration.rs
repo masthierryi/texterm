@@ -594,7 +594,7 @@ async fn session(
                             }else if frame.payload == b"COMPILE_MISSING_INPUT" {
                                 let _=events.send(Event::CompileError(r"A file of the document was not found. Check the paths of files and figures after renames."));
                             }else if frame.payload == b"COMPILE_FAILED" {
-                                let _=events.send(Event::CompileError(r"Host build failed. Check the errors and the files that were renamed."));
+                                let _=events.send(Event::CompileError(r"Host compilation failed. Check the errors and the files that were renamed."));
                             }else if matches!(&frame.payload[..],b"COMPILE_DENIED"|b"FORBIDDEN"){
                                 let _=events.send(Event::CompileError("Host compile denied or disabled."));
                             }else if frame.payload.starts_with(b"FILE_") {
@@ -1444,27 +1444,6 @@ impl Collaboration {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn review_caret_is_focused_and_visible() {
-        for style in &crate::ui::styles::names() {
-            let style = style.as_str();
-            let ctx = egui::Context::default();
-            let c = Config {
-                ui_style: style.into(),
-                ..Default::default()
-            };
-            crate::ui::styles::apply(&ctx, &c, egui::FontFamily::Monospace);
-            let mut draft = "ç ã é 😀".to_string();
-            let mut focus = true;
-            let mut out = ctx.run_ui(Default::default(), |ui| {
-                review::review_input(ui, &mut draft, &mut focus, "Write a reply…");
-                assert!(ui.memory(|m| m.has_focus(ui.make_persistent_id("review-draft"))));
-            });
-            out.textures_delta.clear();
-            assert!(out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::LineSegment {points,stroke} if stroke.width == 2. && stroke.color.a()>0 && points[1].y - points[0].y > 5.)));
-        }
-    }
 
     #[test]
     fn refresh_clears_connected_address_before_no_state_result() {

@@ -126,20 +126,19 @@ pub(super) fn build(
     Ok(true)
 }
 
-fn missing(program: &str, site: &str, setting: &str) -> io::Error {
+fn missing(program: &str, site: &str, setting: &str, config: &Config) -> io::Error {
     let text = if setting.is_empty() {
         crate::i18n::tr(
-            "{program} was not found on PATH nor in its usual folders. Install it from {site}, or choose the program in Settings > Typst and Markdown.",
+            "{program} was not found on PATH nor in its usual folders. Install it from {site}, or choose the program in Settings > {tab}.",
         )
     } else {
-        crate::i18n::tr(
-            "{program} is not in {setting}. Fix the program in Settings > Typst and Markdown.",
-        )
+        crate::i18n::tr("{program} is not in {setting}. Fix the program in Settings > {tab}.")
     };
     io::Error::other(
         text.replace("{program}", program)
             .replace("{site}", site)
-            .replace("{setting}", setting),
+            .replace("{setting}", setting)
+            .replace("{tab}", tr(config.modules.markup_tab())),
     )
 }
 
@@ -149,6 +148,7 @@ fn typst(verb: &str, cache: &Cache, config: &Config, pdf: &Path) -> io::Result<C
             "Typst",
             "https://typst.app/open-source",
             &config.typst_program,
+            config,
         )
     })?;
     let mut cmd = Command::new(program);
@@ -189,8 +189,14 @@ fn pandoc(
             "Markdown is not compiled for guests: Pandoc can read files outside the project.",
         )));
     }
-    let program = programs::find("pandoc", &config.pandoc_program)
-        .ok_or_else(|| missing("Pandoc", "https://pandoc.org", &config.pandoc_program))?;
+    let program = programs::find("pandoc", &config.pandoc_program).ok_or_else(|| {
+        missing(
+            "Pandoc",
+            "https://pandoc.org",
+            &config.pandoc_program,
+            config,
+        )
+    })?;
     let (engine, path) = pdf_engine(config).ok_or_else(|| {
         let text = if config.markdown_engine == "auto" {
             crate::i18n::tr(
@@ -198,17 +204,20 @@ fn pandoc(
             )
         } else {
             crate::i18n::tr(
-                "Pandoc is installed, but its PDF engine {engine} was not found. Choose another one in Settings > Typst and Markdown.",
+                "Pandoc is installed, but its PDF engine {engine} was not found. Choose another one in Settings > {tab}.",
             )
         };
-        io::Error::other(text.replace("{engine}", &config.markdown_engine))
+        io::Error::other(
+            text.replace("{engine}", &config.markdown_engine)
+                .replace("{tab}", tr(config.modules.markup_tab())),
+        )
     })?;
     emit(Progress::Line(format!(
         "pandoc: {}  ·  {}: {engine} ({})  ·  {}: {}",
         program.display(),
         tr("PDF engine"),
         path.display(),
-        tr("Style of the document"),
+        tr("PDF appearance"),
         config.markdown_style
     )));
     let mut cmd = Command::new(program);
@@ -227,9 +236,9 @@ fn pandoc(
     if text.contains("<style") && backend(engine) != Backend::Html {
         emit(Progress::Line(
             crate::i18n::tr(
-                "[texterm] A <style> sheet only works when the PDF is made from HTML: choose WeasyPrint or wkhtmltopdf in Settings > Typst and Markdown.",
+                "[texterm] A <style> sheet only works when the PDF is made from HTML: choose WeasyPrint or wkhtmltopdf in Settings > {tab}.",
             )
-            .to_owned(),
+            .replace("{tab}", tr(config.modules.markup_tab())),
         ));
     }
     // `[@key]` needs a bibliography: the one the header cites, or `references.bib`, where

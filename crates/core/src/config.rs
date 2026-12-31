@@ -23,11 +23,20 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io, path::PathBuf, sync::LazyLock};
 
 /// The version of the format of `config.toml`.
-pub const SCHEMA: i64 = 4;
+pub const SCHEMA: i64 = 5;
+/// The factory places of the panels until version 4.
+const PANELS_OF_4: [&str; 6] = [
+    "tree:left",
+    "outline:left",
+    "chat:auto",
+    "pdf:auto",
+    "strip:bottom",
+    "problems:bottom",
+];
 
 const PLAIN_CONFIG: &str = r#"# texterm settings. Changes are reloaded after this file is saved.
 # What the program loads is in the [modules] table, at the end.
-schema_version = 4
+schema_version = 5
 
 # Collaboration, Git and network
 display_name = "" # shown to the others in a session
@@ -101,14 +110,18 @@ drawing_program = "" # opens the drawing at the cursor; empty: the program of th
 tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
+# In Ctrl+F and Ctrl+P: false makes "a" find "A" and "á".
+search_match_case = true
+search_match_accents = true
 # Visual guide only. Position is measured in editor columns and width in pixels.
 show_column_guide = false
 column_guide_position = 80
 column_guide_width = 1.0
 show_project_tree = true
-show_outline = false # the titles of the document, beside the project tree
-# From the edge of the window to the middle. Sides: left, right, top, bottom or auto
-panels = ["tree:left", "outline:left", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
+show_outline = false # the titles of the document, below the project tree
+# From the edge of the window to the middle. Sides: left, right, top, bottom or auto, which
+# for the outline is below the project tree
+panels = ["tree:left", "outline:auto", "chat:auto", "pdf:auto", "strip:bottom", "problems:bottom"]
 # What F1, F2, F3 and F4 hide, as h, j, k and l in Vim: a whole side (left, bottom, top, right)
 # or one of: tree, outline, chat, pdf, strip, problems, menu, tabs, status, left_bar, right_bar
 hide_keys = ["left", "bottom", "top", "right"]
@@ -130,8 +143,8 @@ border_width = 1.0
 interface_font = "" # empty: the font of the interface style, Iosevka in TUI and Inter in Modern GUI
 ui_font_size = 13.0
 language = "auto"
-# List every option in Settings, not only the common ones
-advanced_settings = false
+# The tabs of Settings that list every option, and not only the common ones
+advanced_tabs = []
 
 # Show the PDF in a window of its own
 pdf_window = false
@@ -161,7 +174,8 @@ panel_elevation = 0.5
 menu_bar_mode = "hidden" # hover, always, or hidden
 blocks_menu_bar_mode = "always"
 tui_menu_bar_mode = "always"
-show_hints_on_startup = true
+show_hints_on_startup = true # the welcome page, when no project is open
+open_last_project = true
 
 # Editing.
 corner_radius = 10
@@ -174,7 +188,7 @@ indent_width = 4
 # LaTeX. Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
 tex_distribution = "Auto" # Auto, MiKTeX, TeX Live, or Custom
 tex_custom_bin_dir = ""
-log_hide_user = true # changed in the log itself
+hide_user = true # the folder of the person appears as ~, in the interface and in the log
 active_recipe = "auto" # auto reads the document; or the name of a recipe, or last_used
 last_used_recipe = "LuaLaTeX"
 # Edit compile steps in recipes.toml.
@@ -420,6 +434,8 @@ pub struct Config {
     pub history_max_unpinned: usize,
     pub show_problems_panel: bool,
     pub word_wrap: bool,
+    pub search_match_case: bool,
+    pub search_match_accents: bool,
     pub show_column_guide: bool,
     pub column_guide_position: usize,
     pub column_guide_width: f32,
@@ -443,7 +459,7 @@ pub struct Config {
     pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
-    pub advanced_settings: bool,
+    pub advanced_tabs: Vec<String>,
     pub pdf_window: bool,
     pub spell_check: bool,
     pub grammar_check: bool,
@@ -462,6 +478,7 @@ pub struct Config {
     pub blocks_menu_bar_mode: String,
     pub tui_menu_bar_mode: String,
     pub show_hints_on_startup: bool,
+    pub open_last_project: bool,
     pub corner_radius: u8,
     pub editor_mode: String,
     pub inline_preview: bool,
@@ -470,7 +487,7 @@ pub struct Config {
     pub always_on_top_indicator: PinIndicator,
     pub panels: Places,
     pub hide_keys: [Hide; 4],
-    pub log_hide_user: bool,
+    pub hide_user: bool,
     pub active_recipe: String,
     pub last_used_recipe: String,
     #[serde(skip)]
@@ -849,7 +866,11 @@ impl Config {
             let mut one = toml::Table::new();
             one.insert(key.clone(), value.clone());
             let is_valid = known.contains_key(&key) && Self::parse(&one.to_string()).is_ok();
-            if is_valid && key != schema::KEY {
+            // Up to version 4 the outline had a column of its own. Who never moved a panel
+            // gets the new arrangement.
+            let is_old_factory =
+                key == "panels" && value == toml::Value::from(PANELS_OF_4.to_vec());
+            if is_valid && key != schema::KEY && !is_old_factory {
                 kept.insert(key, value);
             }
         }
@@ -1028,6 +1049,20 @@ fn adding_paper_keeps_existing_pdf_and_menu_choices() {
     assert!(c.pdf_invert_colors && !c.pdf_aged_paper);
     assert_eq!(c.menu_bar_mode, "hover");
     assert_eq!(c.blocks_menu_bar_mode, "always");
+}
+
+#[test]
+fn the_outline_goes_below_the_tree_for_who_never_moved_a_panel() {
+    let old = |chat: &str| {
+        let text = format!(
+            "schema_version = 4\npanels = ['tree:left', 'outline:left', '{chat}', 'pdf:auto', \
+             'strip:bottom', 'problems:bottom']"
+        );
+        Config::parse(&Config::salvage(&text)).unwrap().panels
+    };
+    assert_eq!(old("chat:auto"), Config::default().panels);
+    assert!(old("chat:auto").is_outline_with_tree());
+    assert!(!old("chat:left").is_outline_with_tree());
 }
 
 /// A file of the alpha version loses only what changed name or type.

@@ -6,6 +6,7 @@
 mod equation;
 mod grid;
 mod references;
+pub mod reopen;
 mod symbols;
 mod table;
 mod table_code;
@@ -50,14 +51,6 @@ pub struct Desk<'a> {
     pub references: &'a [Entry],
     /// The folder of the project, when one is open.
     pub root: Option<&'a std::path::Path>,
-}
-
-/// The range of the table around a byte of the text, when the table window knows how to
-/// read it.
-pub fn table_around(text: &str, at: usize, format: Format) -> Option<std::ops::Range<usize>> {
-    let range = table_code::around(text, at, format)?;
-    let is_known = table::Table::read(&text[range.clone()], format).is_some();
-    is_known.then_some(range)
 }
 
 pub trait Panel {

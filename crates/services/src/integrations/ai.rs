@@ -161,11 +161,13 @@ fn usage_path() -> Option<std::path::PathBuf> {
 static STATS: LazyLock<Mutex<Ledger>> = LazyLock::new(|| {
     Mutex::new(
         usage_path()
-            .and_then(|p| fs::read(p).ok())
-            .and_then(|v| serde_json::from_slice(&v).ok())
+            .and_then(|path| saved(&path))
             .unwrap_or_default(),
     )
 });
+fn saved(path: &Path) -> Option<Ledger> {
+    serde_json::from_slice(&fs::read(path).ok()?).ok()
+}
 static PRICES: Mutex<BTreeMap<(String, String), bool>> = Mutex::new(BTreeMap::new());
 
 pub fn usage(model: &str) -> Usage {
@@ -381,7 +383,9 @@ impl Client {
             ..Default::default()
         });
         if status >= 300 {
-            let mut error = message(&s.ai_status_error, "status", &status.to_string());
+            let said = reason(&data).map(|said| format!(": {said}"));
+            let status_text = format!("{status}{}", said.unwrap_or_default());
+            let mut error = message(&s.ai_status_error, "status", &status_text);
             if status == 429 {
                 error.push_str(" Rate limit reached. Try again later.");
             }
@@ -394,7 +398,14 @@ impl Client {
     }
 
     fn record(&self, delta: Usage) {
-        let mut stats = STATS.lock().unwrap();
+        self.record_in(&mut STATS.lock().unwrap(), usage_path().as_deref(), delta);
+    }
+
+    fn record_in(&self, stats: &mut Ledger, path: Option<&Path>, delta: Usage) {
+        // Another window may have added its own since the last time.
+        if let Some(saved) = path.and_then(saved) {
+            *stats = saved;
+        }
         let item = stats
             .entry(crate::calendar::today())
             .or_default()
@@ -412,11 +423,11 @@ impl Client {
         {
             item.is_free = *free;
         }
-        if let Some(path) = usage_path()
+        if let Some(path) = path
             && fs::create_dir_all(path.parent().unwrap()).is_ok()
         {
-            let _ = crate::files::write_file(&path, |file| {
-                serde_json::to_writer(file, &*stats).map_err(std::io::Error::other)
+            let _ = crate::files::write_file(path, |file| {
+                serde_json::to_writer(file, stats).map_err(std::io::Error::other)
             });
         }
     }
@@ -431,9 +442,52 @@ impl Client {
             .iter()
             .map(|m| json!({"role":m.role,"content":m.content}))
             .collect();
-        json!({"model": self.model, "messages":messages,
-            "max_tokens": if inline {400} else {2048}, "temperature":if inline {0.2} else {0.5}})
+        let mut body = json!({"model": self.model, "messages": messages});
+        let is_openai = self.url == PROVIDERS[0].0;
+        let reasons = is_openai && is_reasoning(&self.model);
+        // OpenAI gave the limit another name, which the other services may not know.
+        let limit = match is_openai {
+            true => "max_completion_tokens",
+            false => "max_tokens",
+        };
+        body[limit] = match (reasons, inline) {
+            // The reasoning counts, and with little room no answer is left.
+            (true, true) => json!(4000),
+            (true, false) => json!(8000),
+            (false, true) => json!(400),
+            (false, false) => json!(2048),
+        };
+        if !reasons {
+            body["temperature"] = json!(if inline { 0.2 } else { 0.5 });
+        }
+        body
     }
+}
+
+/// The models of OpenAI that refuse `temperature`: o1, o3…, and GPT-5 and later.
+fn is_reasoning(model: &str) -> bool {
+    let model = model.trim_start_matches("ft:");
+    let number = |text: &str| {
+        let end = text.find(|c: char| !c.is_ascii_digit());
+        text[..end.unwrap_or(text.len())].parse::<u32>().ok()
+    };
+    let gpt = model.strip_prefix("gpt-").and_then(number);
+    gpt.is_some_and(|version| version >= 5) || model.strip_prefix('o').and_then(number).is_some()
+}
+
+/// What the service says of an error, in one short line and without keys.
+fn reason(data: &Value) -> Option<String> {
+    let text = data["error"]["message"]
+        .as_str()
+        .or(data["error"].as_str())?;
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let text = crate::privacy::redact(&text);
+    let mut chars = text.trim_end_matches('.').chars();
+    let mut short: String = chars.by_ref().take(200).collect();
+    if chars.next().is_some() {
+        short.push('…');
+    }
+    (!short.is_empty()).then_some(short)
 }
 
 type StreamHandler<'a> = dyn FnMut(&str) -> bool + 'a;
@@ -501,7 +555,25 @@ pub fn mentions(prompt: &str) -> Vec<String> {
     names
 }
 
-pub fn attachments(prompt: &str, picked: &[String]) -> Vec<String> {
+/// A typed name that can only be a file. Any other may be `@article{…` or a reference of
+/// Typst, and is only a file when it exists.
+fn is_document(name: &str) -> bool {
+    let extension = Path::new(name).extension().unwrap_or_default();
+    ["tex", "typ", "bib", "md"]
+        .iter()
+        .any(|known| extension.eq_ignore_ascii_case(known))
+}
+
+/// The files of a question, without looking at the disk: `known` are the ones picked or
+/// already found.
+pub fn attachments(prompt: &str, known: &[String]) -> Vec<String> {
+    let mut names = candidates(prompt, known);
+    names.retain(|name| known.contains(name) || is_document(name));
+    names
+}
+
+/// Every name that may be a file.
+pub fn candidates(prompt: &str, picked: &[String]) -> Vec<String> {
     let mut names = mentions(prompt);
     for name in picked {
         if !names.contains(name) {
@@ -561,6 +633,7 @@ pub fn attachment(root: &Path, name: &str) -> Option<(String, bool)> {
     Some((body, chars.next().is_some()))
 }
 
+/// Puts the text of the files after the question, and their names in `files`.
 pub fn attach(
     root: Option<&Path>,
     prompt: &mut Message,
@@ -572,14 +645,19 @@ pub fn attach(
         prompt.content += &excerpt.request(format);
         return Ok(());
     }
-    for name in attachments(&prompt.content, &prompt.files) {
-        let (body, truncated) = root
-            .and_then(|p| attachment(p, &name))
-            .ok_or_else(|| message(&s.ai_file_error, "file", &name))?;
+    let picked = std::mem::take(&mut prompt.files);
+    for name in candidates(&prompt.content, &picked) {
+        let Some((body, truncated)) = root.and_then(|p| attachment(p, &name)) else {
+            if picked.contains(&name) || is_document(&name) {
+                return Err(message(&s.ai_file_error, "file", &name));
+            }
+            continue;
+        };
         prompt.content.push_str(&format!("\n\n@{name}\n{body}"));
         if truncated {
-            prompt.truncated.push(name);
+            prompt.truncated.push(name.clone());
         }
+        prompt.files.push(name);
     }
     Ok(())
 }
@@ -638,6 +716,30 @@ mod tests {
             std::os::unix::fs::symlink(dir.path().join("outside"), root.join("link")).unwrap();
             assert!(attachment(&root, "link").is_none());
         }
+    }
+    #[test]
+    fn a_typed_name_that_is_not_a_file_is_plain_text() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("dados ç.csv"), "1,2").unwrap();
+        let s = Strings::default();
+        let attach = |text: &str, picked: &[&str]| {
+            let mut asked = Message::new("user", text.into());
+            asked.files = picked.iter().map(|name| name.to_string()).collect();
+            let format = crate::format::Format::Latex;
+            attach(Some(dir.path()), &mut asked, &s, format).map(|()| asked)
+        };
+        let question = "Why does @article{silva fail, and @fig:ação 🙂?";
+        let asked = attach(question, &[]).unwrap();
+        assert_eq!(asked.content, question);
+        assert!(asked.files.is_empty() && attachments(question, &[]).is_empty());
+        let asked = attach("Explain @\"dados ç.csv\"", &[]).unwrap();
+        assert!(asked.content.ends_with("1,2"));
+        assert_eq!(asked.files, ["dados ç.csv"]);
+        for name in ["a.tex", "a.typ", "a.BIB", "a.md"] {
+            assert!(attach(&format!("see @{name}"), &[]).is_err());
+            assert_eq!(attachments(&format!("see @{name}"), &[]), [name]);
+        }
+        assert!(attach("explain", &["gone.csv"]).is_err());
     }
     #[test]
     fn loopback_chat_request_uses_bearer_and_json() {
@@ -705,6 +807,29 @@ mod tests {
     }
 
     #[test]
+    fn two_windows_add_to_the_same_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ai_usage.json");
+        let client = Client::new(&Config::default(), "ação");
+        let (mut one, mut other) = (Ledger::new(), Ledger::new());
+        let add = |window: &mut Ledger| {
+            let delta = Usage {
+                requests: 1,
+                prompt_tokens: 10,
+                ..Default::default()
+            };
+            client.record_in(window, Some(&path), delta);
+        };
+        add(&mut one);
+        add(&mut other);
+        add(&mut one);
+        for ledger in [one, saved(&path).unwrap()] {
+            let usage = &ledger[&crate::calendar::today()]["ação"];
+            assert_eq!((usage.requests, usage.prompt_tokens), (3, 30));
+        }
+    }
+
+    #[test]
     fn discovery_normalizes_filters_and_prices() {
         let data = json!({"data":[{"id":"models/gemini-2.5-flash"},{"id":"free","pricing":{"prompt":"0","completion":"0"}},{"id":"text-embedding-3"},{"id":"WHISPER"}]});
         let list = parse_models(&data).unwrap();
@@ -724,5 +849,76 @@ mod tests {
         let data = client.payload(&msgs, true);
         assert_eq!(data["max_tokens"], 400);
         assert_eq!(data["temperature"], 0.2);
+    }
+    #[test]
+    fn each_kind_of_model_receives_the_fields_it_accepts() {
+        let fields = |url: &str, model: &str, inline| {
+            let client = Client {
+                url: url.into(),
+                model: model.into(),
+            };
+            let mut body = client.payload(&[Message::new("user", "ação".into())], inline);
+            let body = body.as_object_mut().unwrap();
+            assert_eq!(body.remove("model").unwrap(), model);
+            assert_eq!(body.remove("messages").unwrap()[0]["content"], "ação");
+            Value::Object(body.clone())
+        };
+        let openai = PROVIDERS[0].0;
+        for model in ["o1", "o4-mini", "gpt-5", "gpt-5.4-mini", "gpt-6.3-astra"] {
+            let chat = fields(openai, model, false);
+            assert_eq!(chat, json!({"max_completion_tokens": 8000}), "{model}");
+            let inline = fields(openai, model, true);
+            assert_eq!(inline, json!({"max_completion_tokens": 4000}));
+        }
+        for model in ["gpt-4.1-mini", "gpt-4o", "chatgpt-4o-latest", "omni"] {
+            let chat = json!({"max_completion_tokens": 2048, "temperature": 0.5});
+            assert_eq!(fields(openai, model, false), chat, "{model}");
+        }
+        for (url, _, _) in &PROVIDERS[1..] {
+            let chat = json!({"max_tokens": 2048, "temperature": 0.5});
+            assert_eq!(fields(url, "gpt-5", false), chat);
+        }
+    }
+
+    #[test]
+    fn an_error_shows_what_the_service_said() {
+        use std::{io::Write, net::TcpListener};
+        let said = |body: String| {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1", listener.local_addr().unwrap());
+            let server = std::thread::spawn(move || {
+                let (mut socket, _) = listener.accept().unwrap();
+                let mut input = BufReader::new(socket.try_clone().unwrap());
+                let (mut line, mut size) = (String::new(), 0);
+                while input.read_line(&mut line).unwrap() > 2 {
+                    let header = line.to_ascii_lowercase();
+                    if let Some(length) = header.strip_prefix("content-length: ") {
+                        size = length.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                input.read_exact(&mut vec![0; size]).unwrap();
+                write!(socket, "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let model = "refused".into();
+            let client = Client { url, model };
+            let asked = [Message::new("user", "prompt".into())];
+            let error = client.complete(&Strings::default(), &asked, false);
+            server.join().unwrap();
+            error.unwrap_err()
+        };
+        let long = format!(
+            "Unsupported\n parameter, key sk-{} {}",
+            "a1".repeat(10),
+            "ç🙂".repeat(200)
+        );
+        let error = said(json!({"error": {"message": long}}).to_string());
+        assert!(
+            error.contains("(HTTP 400: Unsupported parameter, key [REDACTED] ç🙂"),
+            "{error}"
+        );
+        assert!(error.contains("…)") && !error.contains("a1a1"));
+        assert!(error.chars().count() < 320, "{error}");
+        assert!(said("not json".into()).contains("(HTTP 400)."));
     }
 }

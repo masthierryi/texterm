@@ -44,8 +44,8 @@ pub(super) struct Definition {
     pub automatic: bool,
     pub context: String,
     pattern: Option<Regex>,
-    line_start: bool,
-    boundary: bool,
+    pub line_start: bool,
+    pub boundary: bool,
     parts: Vec<Part>,
 }
 enum Part {

@@ -175,8 +175,8 @@ impl Strip {
     }
 
     /// The height the formula or table under the cursor asks for at this width, or
-    /// nothing when there is none. `chosen` is the height the person dragged: a taller
-    /// strip exists to be read better, so the text grows with it.
+    /// nothing when there is none. `chosen` is the height the person dragged: it only
+    /// gives room, and the drawing keeps the size of the letters of the editor.
     pub fn height(
         &mut self,
         ui: &egui::Ui,
@@ -197,15 +197,12 @@ impl Strip {
         }
         let (_, card) = self.current.as_mut()?;
         let row = c.editor_font_size * 1.35;
-        let zoom = chosen.map_or(1., |height| (height / (row * 3.)).clamp(1., 1.8));
-        let mut style = style(c, s);
-        style.font.size *= zoom;
         self.preview.measure(
             ui,
             std::slice::from_mut(card),
-            &style,
+            &style(c, s),
             width.max(1.),
-            row * zoom,
+            row,
         );
         Some(chosen.unwrap_or((card.height + 6.).clamp(22., 132.)))
     }
@@ -313,6 +310,33 @@ fn wave_b_layout_and_plain_outline() {
                 .iter()
                 .any(|c| c.start == 4 && c.end == 16 && c.height >= 90.)
         );
+    })
+    .textures_delta
+    .clear();
+}
+
+#[test]
+fn a_dragged_strip_keeps_the_size_of_the_drawing() {
+    use crate::editor::buffer::BufferKind;
+    let mut b = DocumentBuffer::new(None, BufferKind::Document, r"ç 🙂 \[\frac{a}{b}\]");
+    b.move_to(b.len() - 3, false);
+    let (config, strings) = (Config::default(), Strings::default());
+    let mut strip = Strip::default();
+    let ctx = egui::Context::default();
+    strip.update(&b, Instant::now());
+    std::thread::sleep(Duration::from_millis(110));
+    ctx.run_ui(Default::default(), |ui| {
+        let mut drawn = |chosen| {
+            let height = strip.height(ui, &b, &config, &strings, 400., chosen);
+            assert!(height.is_some_and(|height| chosen.is_none_or(|own| own == height)));
+            let card = &strip.current.as_ref().unwrap().1;
+            (card.width(), card.height)
+        };
+        let natural = drawn(None);
+        for chosen in [300., 90., 40.] {
+            assert_eq!(drawn(Some(chosen)), natural, "{chosen}");
+        }
+        assert_eq!(drawn(None), natural);
     })
     .textures_delta
     .clear();

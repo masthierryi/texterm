@@ -46,6 +46,8 @@ pub struct Problem {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Survey {
+    /// The files of the document, in reading order.
+    pub files: Vec<PathBuf>,
     pub outline: Vec<Heading>,
     pub problems: Vec<Problem>,
 }
@@ -190,6 +192,7 @@ pub fn survey(main: &Path, read: &dyn Fn(&Path) -> Option<String>) -> Survey {
     };
     problems.sort_by_key(order);
     Survey {
+        files: walk.files.into_iter().map(|file| file.path).collect(),
         outline: walk.outline,
         problems,
     }

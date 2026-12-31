@@ -8,20 +8,72 @@
 //!
 //! In: any text. Out: the same, with `~` in the place of the folder and `[REDACTED]` in
 //! the place of keys, passwords, invites and network addresses.
+//!
+//! The screen has a switch, `hide_user`: `shown` is for a path and `message` for an error.
 use regex::Regex;
-use std::sync::LazyLock;
+use std::{path::Path, sync::LazyLock};
 
 const HIDDEN: &str = "[REDACTED]";
 
 pub fn redact(text: &str) -> String {
+    without_secrets(&without_own_home(text))
+}
+
+/// Whether the screen shows the name of who uses the computer. Renewed on each frame.
+#[cfg(not(any(test, feature = "testing")))]
+mod published {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static HIDES: AtomicBool = AtomicBool::new(true);
+    pub fn set(hides: bool) {
+        HIDES.store(hides, Relaxed);
+    }
+    pub fn get() -> bool {
+        HIDES.load(Relaxed)
+    }
+}
+
+/// The tests run together in the same process: each thread has its copy.
+#[cfg(any(test, feature = "testing"))]
+mod published {
+    use std::cell::Cell;
+    thread_local!(static HIDES: Cell<bool> = const { Cell::new(true) });
+    pub fn set(hides: bool) {
+        HIDES.set(hides);
+    }
+    pub fn get() -> bool {
+        HIDES.get()
+    }
+}
+pub use published::{get as hides_user, set as publish};
+
+/// A path as the screen shows it.
+pub fn shown(path: impl AsRef<Path>) -> String {
+    let path = path.as_ref().display().to_string();
+    match hides_user() {
+        // The long form of Windows, `\\?\C:\Users\ana`.
+        true => without_own_home(&path).replace(r"\\?\~", "~"),
+        false => path,
+    }
+}
+
+/// An error or a warning as the screen shows it, translated. A key never appears.
+pub fn message(english: &str) -> String {
+    let text = crate::i18n::tr_message(english);
+    match hides_user() {
+        true => redact(&text),
+        false => without_secrets(&text),
+    }
+}
+
+fn without_own_home(text: &str) -> String {
     let home = std::env::home_dir().unwrap_or_default();
-    without_secrets(&without_home(text, &home.to_string_lossy()))
+    without_home(text, &home.to_string_lossy())
 }
 
 fn without_home(text: &str, home: &str) -> String {
-    // Also its other forms, such as the short names of Windows.
+    // Also its other forms: the short names of Windows, and the bars written twice.
     static FOLDER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)(?:\b[a-z]:)?[\\/](?:users|home)[\\/][^\\/\s"'()]+"#).unwrap()
+        Regex::new(r#"(?i)(?:\b[a-z]:)?[\\/]+(?:users|home)[\\/]+[^\\/\s"'()]+"#).unwrap()
     });
     let mut text = text.to_owned();
     if home.len() > 3 {
@@ -77,10 +129,10 @@ fn without_secrets(text: &str) -> String {
 
 #[test]
 fn the_folder_of_the_user_becomes_a_tilde() {
-    let log = "(C:/Users/José Ção/tese/main.tex \"C:\\Users\\José Ção\\a b.tex\" C:\\Users\\JOSÇÃ~1\\x /home/ana/y.tex)";
+    let log = "(C:/Users/José Ção/tese/main.tex \"C:\\Users\\José Ção\\a b.tex\" C:\\Users\\JOSÇÃ~1\\x /home/ana/y.tex C:\\\\Users\\\\ana\\\\z)";
     assert_eq!(
         without_home(log, "C:\\Users\\José Ção"),
-        "(~/tese/main.tex \"~\\a b.tex\" ~\\x ~/y.tex)"
+        "(~/tese/main.tex \"~\\a b.tex\" ~\\x ~/y.tex ~\\\\z)"
     );
 }
 
@@ -111,4 +163,21 @@ fn secrets_go_and_the_rest_of_the_line_stays() {
     ] {
         assert_eq!(without_secrets(text), clean);
     }
+}
+
+#[test]
+fn the_screen_shows_the_name_of_the_person_only_when_asked() {
+    let home = std::env::home_dir().unwrap();
+    let path = home.join("tese ção 🌊").join("main.tex");
+    let long = format!(r"\\?\{}", path.display());
+    let error = format!("Could not open {}: token=abc", path.display());
+    let hidden = Path::new("~").join("tese ção 🌊").join("main.tex");
+    assert_eq!(shown(&path), hidden.display().to_string());
+    assert_eq!(shown(long), hidden.display().to_string());
+    assert!(!message(&error).contains(&*home.to_string_lossy()));
+    publish(false);
+    assert_eq!(shown(&path), path.display().to_string());
+    // A key does not appear either way.
+    assert!(message(&error).contains(&*home.to_string_lossy()));
+    assert!(message(&error).ends_with("token=[REDACTED]"));
 }

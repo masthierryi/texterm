@@ -648,7 +648,7 @@ mod tests {
             store.reference().count(),
             crate::snippets::store::DEFAULT
                 .lines()
-                .filter(|l| l.starts_with("{ on = "))
+                .filter(|l| l.trim_start().starts_with("{ on = "))
                 .count()
         );
         for (input, expected) in [

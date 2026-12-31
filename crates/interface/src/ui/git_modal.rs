@@ -242,7 +242,7 @@ fn inspector(
         });
     }
     if let Some(msg) = &view.notice {
-        ui.weak(tr_message(msg));
+        ui.weak(crate::privacy::message(msg));
     }
     let snapshot = git.snapshot && view.snapshot.is_some();
     let content = if snapshot {
@@ -286,7 +286,7 @@ fn conflicts(
         let text = format!(
             "{count} unresolved Git conflicts. Files may contain conflict markers. Resolve them before compiling."
         );
-        ui.colored_label(p.error, tr_message(&text));
+        ui.colored_label(p.error, crate::privacy::message(&text));
     }
     if !repo.merging {
         ui.label(tr(
@@ -383,7 +383,7 @@ fn confirm(ui: &mut Ui, git: &mut Git, c: &Config, access: &Access) -> Option<Jo
     }
     let reason = git.review_reason(access);
     if let Some(reason) = reason {
-        ui.weak(tr_message(reason));
+        ui.weak(crate::privacy::message(reason));
     }
     let enabled = reason.is_none() && (review.warnings.is_empty() || git.approved);
     let decision = Footer {
@@ -450,7 +450,8 @@ fn changed_files(ui: &mut Ui, git: &Git, c: &Config, job: &mut Option<Job>) {
     let Some(repo) = &git.repo else { return };
     if !repo.stats.is_empty() {
         egui::CollapsingHeader::new(tr_message(&format!("Changed files ({})", repo.stats.len())))
-            .default_open(true)
+            // The count in the title changes, and what the person opened stays open.
+            .id_salt("changed_files")
             .show(ui, |ui| {
                 modal_callout(ui, c, false, |ui| {
                     for (path, stats) in &repo.stats {
@@ -615,15 +616,15 @@ pub fn show(
                                 ui.add_enabled_ui(!busy, |ui| changed_files(ui, git, c, &mut job));
                             }
                             if let Some(error) = &repo.preflight {
-                                ui.colored_label(p.error, tr_message(error));
+                                ui.colored_label(p.error, crate::privacy::message(error));
                             }
                         } else if let Some(error) = &git.error {
-                            ui.colored_label(p.error, tr_message(error));
+                            ui.colored_label(p.error, crate::privacy::message(error));
                         } else if !busy {
                             ui.weak(&s.git_none);
                         }
                         if let Some(reason) = git.blocked(&access) {
-                            ui.colored_label(p.error, tr_message(reason));
+                            ui.colored_label(p.error, crate::privacy::message(reason));
                         } else if access.dirty {
                             ui.weak(tr(
                                 "Save edited buffers before syncing or resolving a merge.",
@@ -645,7 +646,7 @@ pub fn show(
                                         ui.label(tr(label));
                                     }
                                     Some(Err(error)) => {
-                                        ui.colored_label(p.error, tr_message(error));
+                                        ui.colored_label(p.error, crate::privacy::message(error));
                                     }
                                     None => (),
                                 }
@@ -720,6 +721,7 @@ fn git_modes_fit_minimum_window() {
             git.repo = Some(crate::integrations::git::Repository {
                 branch: "writing".repeat(15),
                 warnings: vec!["ç ã é 😀.pdf".into()],
+                stats: [("introdução.tex".into(), "+3 / -1".into())].into(),
                 ..Default::default()
             });
             git.rules = Some(Ok("main.pdf".into()));
@@ -753,6 +755,10 @@ fn git_modes_fit_minimum_window() {
                             mode == GitMode::Simple,
                             "{style} {mode:?}"
                         );
+                        // The list of changes begins folded.
+                        let has_list = mode == GitMode::Simple;
+                        assert_eq!(has("Changed files (1)"), has_list, "{style} {mode:?}");
+                        assert!(!has("+3 -1"), "{style} {mode:?}");
                         assert!(has("Git Sync") || has("[Git Sync]"), "{style} {mode:?}");
                         assert_eq!(
                             has(&s.git_staged),

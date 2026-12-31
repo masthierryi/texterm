@@ -368,6 +368,17 @@ impl Projection {
         view.index();
         view
     }
+    /// The whole text, with no fold closed: paper has none.
+    pub fn unfolded(b: &mut DocumentBuffer) -> Self {
+        Self {
+            inline_item: None,
+            folds: b.cached_folds(),
+            gaps: Arc::default(),
+            base: 0,
+            length: b.len(),
+            preview: false,
+        }
+    }
     fn index(&mut self) {
         let (mut chars, mut lines) = (0, 0);
         for gap in Arc::make_mut(&mut self.gaps) {

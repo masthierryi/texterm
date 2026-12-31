@@ -89,6 +89,8 @@ enum Pending {
     Recovered,
     Join,
     ExitSession,
+    /// The editor with no file and no folder.
+    Blank,
     CloseBuffer,
     CloseTab(usize),
     Quit,
@@ -235,6 +237,8 @@ pub struct Texterm {
     menu_hover: bool,
     menu_open: bool,
     menu_expanded: bool,
+    /// The menu does not fit beside the logo and has a line of its own.
+    menu_below: bool,
     pending: Option<Pending>,
     permit_close: bool,
     after_merge: Option<Pending>,
@@ -335,13 +339,9 @@ impl Texterm {
         let notices = notices.or_else(|| shortcut_problems(&bindings));
         let (font, ui_font) = crate::ui::fonts::load(ctx, &config);
         config.inline_preview &= config.has(Module::Fast);
-        let home = config.show_hints_on_startup.then(|| {
-            ui::home::Home::new(if first_launch {
-                ui::home::Page::Start
-            } else {
-                ui::home::Page::Projects
-            })
-        });
+        let home = config
+            .show_hints_on_startup
+            .then(|| ui::home::Home::new(ui::home::Page::Start));
         let snippets = if cfg!(test) {
             Ok(Snippets::shipped())
         } else {
@@ -464,6 +464,7 @@ impl Texterm {
             menu_hover: false,
             menu_open: false,
             menu_expanded: false,
+            menu_below: false,
             pending: None,
             permit_close: false,
             after_merge: None,
@@ -675,6 +676,13 @@ impl eframe::App for Texterm {
         }
     }
 
+    /// All that runs while the window is minimized.
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().visible()) == Some(false) {
+            self.hear_session(ctx);
+        }
+    }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.bring_pdf(&ctx);
@@ -690,8 +698,13 @@ impl Texterm {
         crate::modules::publish(self.config.modules);
         let c = &self.config;
         crate::network::publish(c.offline, c.offline_blocks_session);
+        crate::privacy::publish(c.hide_user);
         self.window_requests(&ctx);
         if self.follow_window_resize(ui, &ctx) || self.follow_divider(ui, &ctx) {
+            // The kept picture is only of the panels: what is over them is drawn, or it
+            // would vanish and come back.
+            self.home_page(&ctx);
+            self.dialogs(&ctx);
             return;
         }
         self.poll_files(&ctx);
@@ -825,13 +838,20 @@ impl Texterm {
 
     /// Looks for problems and suggestions after an edit.
     fn analyze(&mut self, ctx: &Context) {
+        // Turned off, what was read before does not go either.
+        let brief = self.sends_brief().then_some(&self.tools.brief);
         if !self.inline_ready(ctx) {
             if let Some(copilot) = &mut self.copilot {
                 copilot.dismiss();
             }
         } else if let Some(copilot) = &mut self.copilot
-            && let Some(trouble) =
-                copilot.update(ctx, &self.config, &self.strings, &self.buffers[self.active])
+            && let Some(trouble) = copilot.update(
+                ctx,
+                &self.config,
+                &self.strings,
+                &self.buffers[self.active],
+                brief,
+            )
         {
             if trouble.is_asked {
                 self.notices = Some(trouble.text);

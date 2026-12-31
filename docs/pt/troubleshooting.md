@@ -8,7 +8,7 @@
 | Falta um pacote de LaTeX | TeX Live: `tlmgr install nome`. O MiKTeX baixa sozinho, exceto no modo offline |
 | O Markdown não vira PDF | O Pandoc lê o texto, mas outro programa desenha as páginas: instale LaTeX, Typst, WeasyPrint ou wkhtmltopdf |
 | A compilação não termina | O TeX pode esperar uma resposta que ninguém dará. **Parar** encerra todos os processos; a última linha do registro diz onde |
-| Um erro que não faz sentido | **Compilador > Recompilar do zero**. Se o preâmbulo guardado é o motivo, desligue-o em **Configurações > LaTeX** |
+| Um erro que não faz sentido | **Compilação > Recompilar do zero**. Se o preâmbulo guardado é o motivo, desligue-o em **Configurações > LaTeX** |
 | Funciona no terminal e não aqui | O texterm compila fora da pasta do projeto. Um documento que lê os próprios auxiliares por um caminho fixo precisa de uma [receita](configuration.md#receitas) |
 
 ## O PDF sai, mas não aparece

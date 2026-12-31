@@ -1,5 +1,7 @@
-//! Restore the native window and the local workspace. Explicit paths and crash recovery
-//! take precedence over the last folder. Only named, readable tabs are reopened.
+//! Opens the program as it was closed: the native window and the local workspace.
+//!
+//! The idea: explicit paths and crash recovery take precedence over the last folder, and only
+//! named, readable tabs are reopened.
 use super::*;
 use crate::workspace::{Document, View, Window};
 use std::time::{Duration, Instant};
@@ -26,11 +28,24 @@ impl Texterm {
             self.open_argument(path);
         } else if !first_launch
             && !recovering
-            && self.config.remember_project_state
-            && let Some(root) = self.desktop.window.project.clone().filter(|p| p.is_dir())
+            && self.config.open_last_project
+            && let Some(root) = self.last_project()
         {
             self.open_folder(root, false);
         }
+    }
+
+    /// The one of the last window or, if it had none, the last of the list.
+    fn last_project(&self) -> Option<PathBuf> {
+        let listed = crate::recent::load().into_iter().map(|own| own.path);
+        let mut all = self
+            .desktop
+            .window
+            .project
+            .clone()
+            .into_iter()
+            .chain(listed);
+        all.next().filter(|root| root.is_dir())
     }
 
     pub(super) fn track_desktop(&mut self, ctx: &Context) {

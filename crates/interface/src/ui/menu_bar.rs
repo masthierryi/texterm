@@ -19,7 +19,7 @@ use crate::{
     modules::Module,
 };
 use egui::Ui;
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ToolAction {
     Open(Dialog),
     CollaborationSettings,
@@ -30,6 +30,7 @@ pub enum ToolAction {
     Sync,
     Completion,
     Context,
+    Recent(std::path::PathBuf),
 }
 
 /// The icon of an action in the menus. The ones that turn something on and off have none:
@@ -104,6 +105,65 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
         ]
     }
 }
+
+const RECENT: &str = "Recent projects";
+
+/// The line that opens the list of the projects opened last, and the chosen one.
+fn recent_projects(ui: &mut Ui) -> Option<std::path::PathBuf> {
+    let mut recent = crate::recent::load();
+    // The rest is on the welcome page, which has a filter.
+    recent.truncate(12);
+    if recent.is_empty() {
+        return None;
+    }
+    let line = icon_row(ui, Some("history"), RECENT, "›", None);
+    let mut chosen = None;
+    egui::containers::menu::SubMenu::new().show(ui, &line, |ui| {
+        super::widgets::dropdown_spacing(ui);
+        let name = |path: &std::path::Path| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            name.to_string_lossy().into_owned()
+        };
+        let names: Vec<_> = recent.iter().map(|own| name(&own.path)).collect();
+        let width = super::widgets::rows_width(ui, names.iter().map(String::as_str));
+        ui.set_width(super::widgets::list_width(ui, width));
+        for (own, name) in recent.iter().zip(&names) {
+            let hint = crate::privacy::shown(&own.path);
+            if row(ui, name, "", None).on_hover_text(hint).clicked() {
+                chosen = Some(own.path.clone());
+                ui.close();
+            }
+        }
+    });
+    chosen
+}
+
+/// The most the names of the menus take side by side.
+pub fn width(ui: &Ui, s: &Strings) -> f32 {
+    let font = egui::TextStyle::Button.resolve(ui.style());
+    let names = [
+        &s.file_menu,
+        &s.edit_menu,
+        tr("Insert"),
+        &s.view_menu,
+        &s.compiler_menu,
+        tr("Tools"),
+        &s.help_menu,
+    ];
+    // `MenuBar` has its own padding, not the one of `ui`.
+    let mut style = ui.style().as_ref().clone();
+    egui::containers::menu::menu_style(&mut style);
+    let padding = 2. * style.spacing.button_padding.x + GAP;
+    let widths = names.map(|name| {
+        let text = ui.painter();
+        let text = text.layout_no_wrap(name.to_owned(), font.clone(), egui::Color32::WHITE);
+        text.size().x + padding
+    });
+    widths.iter().sum()
+}
+
+/// Between the names of two menus.
+const GAP: f32 = 4.;
 
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -196,6 +256,7 @@ pub fn show(
             .copied()
             .filter(|&a| {
                 a.is_awake(c.modules)
+                    && !(a == ToggleMenu && super::styles::active(c).code())
                     && !(running && a == DraftRun
                         || a == SetMain && !main.0
                         || a == ClearMain && !main.1)
@@ -239,6 +300,9 @@ pub fn show(
             if a == TogglePreview {
                 width = width.max(row_width(ui, &s.compiler_mode, ""));
             }
+            if a == Action::NewProject {
+                width = width.max(row_width(ui, RECENT, "›"));
+            }
         }
         if sections.is_empty() {
             let (git, ai) = (has(Module::Git), has(Module::Ai));
@@ -247,12 +311,12 @@ pub fn show(
             let assistant = chord(Ai);
             let items = session_items(collab.running(), collab.guest())
                 .iter()
-                .copied()
                 .filter(|(_, a)| match a {
                     ToolAction::Open(_) | ToolAction::CollaborationSettings => collaboration,
                     ToolAction::CopyInvite => collab.invite().is_some(),
                     _ => true,
-                });
+                })
+                .cloned();
             use ToolAction::{Completion, Context};
             let context = c.ai_include_active_context;
             let options = [
@@ -267,7 +331,7 @@ pub fn show(
             }
             if ai {
                 width = width.max(row_width(ui, "AI Assistant", &assistant));
-                for (name, ..) in options {
+                for (name, ..) in &options {
                     width = width.max(row_width(ui, name, ""));
                 }
             }
@@ -311,7 +375,7 @@ pub fn show(
                     }
                 }
             }
-            if chosen.is_some() || session.is_some_and(tool_closes) {
+            if chosen.is_some() || session.as_ref().is_some_and(tool_closes) {
                 ui.close();
             }
             return;
@@ -384,6 +448,11 @@ pub fn show(
                         ui.close();
                     }
                 }
+                if a == Action::NewProject
+                    && let Some(path) = recent_projects(ui)
+                {
+                    session = Some(ToolAction::Recent(path));
+                }
             }
         }
     };
@@ -395,7 +464,7 @@ pub fn show(
         .ui(ui, |ui| {
             // Uses the natural width of the names, and the extra menu fits narrow
             // windows.
-            ui.spacing_mut().item_spacing.x = 4.;
+            ui.spacing_mut().item_spacing.x = GAP;
 
             let ids: Vec<_> = groups
                 .iter()
@@ -443,6 +512,7 @@ pub fn show(
 
                         let room = (ui.ctx().content_rect().bottom() - button.rect.bottom() - 24.)
                             .max(32.);
+                        ui.set_max_height(room);
                         egui::ScrollArea::vertical()
                             .max_height(room)
                             .min_scrolled_height(32.)
@@ -681,14 +751,10 @@ fn view_stays_open_across_mode_changes() {
     };
     c.inline_preview = true;
     let fast = frame(vec![], &c).1;
-    assert_eq!(click(locate(&fast, "render"), &c).1, Some(ToggleRender));
+    assert_eq!(click(locate(&fast, "<*>"), &c).1, Some(ToggleRender));
     c.inline_preview = false;
     let (_, out) = frame(vec![], &c);
-    for (word, action) in [
-        ("pdf", TogglePdf),
-        ("draft", DraftRun),
-        ("compile", Compile),
-    ] {
+    for (word, action) in [("[p]", TogglePdf), (">>", DraftRun), ("|>", Compile)] {
         assert_eq!(click(locate(&out, word), &c).1, Some(action));
     }
     click(locate(&out, &s.view_menu), &c);
@@ -773,7 +839,7 @@ pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str, config: &Config) -> b
 fn hover_switch(current: Option<usize>, hovered: Option<usize>) -> Option<usize> {
     hovered.filter(|i| current.is_some_and(|old| old != *i))
 }
-fn tool_closes(action: ToolAction) -> bool {
+fn tool_closes(action: &ToolAction) -> bool {
     !matches!(action, ToolAction::Completion | ToolAction::Context)
 }
 fn closes(a: Action) -> bool {
@@ -870,6 +936,6 @@ fn dropdown_transitions() {
     ] {
         assert!(!closes(a));
     }
-    assert!(!tool_closes(ToolAction::Completion) && !tool_closes(ToolAction::Context));
-    assert!(tool_closes(ToolAction::Sync) && tool_closes(ToolAction::CollaborationSettings));
+    assert!(!tool_closes(&ToolAction::Completion) && !tool_closes(&ToolAction::Context));
+    assert!(tool_closes(&ToolAction::Sync) && tool_closes(&ToolAction::CollaborationSettings));
 }

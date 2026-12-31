@@ -383,26 +383,32 @@ pub fn paint(
 // Keeps the last painted content still while the guide of the divider moves.
 #[derive(Default)]
 pub struct PaneCache {
-    shapes: Vec<egui::epaint::ClippedShape>,
+    layers: Vec<(egui::LayerId, Vec<egui::epaint::ClippedShape>)>,
 }
 impl PaneCache {
+    /// Keeps all that was drawn until now, with what floats over the panels.
     pub fn capture(&mut self, ui: &Ui) {
-        let layer = ui.layer_id();
+        let own = ui.layer_id();
+        let floating = ui
+            .ctx()
+            .memory(|m| m.layer_ids().filter(|id| *id != own).collect::<Vec<_>>());
         ui.ctx().graphics(|layers| {
-            self.shapes.clear();
-            if let Some(list) = layers.get(layer) {
-                self.shapes.extend(list.all_entries().cloned());
-            }
+            let kept = [own].into_iter().chain(floating).filter_map(|id| {
+                let shapes = layers.get(id)?.all_entries().cloned().collect();
+                Some((id, shapes))
+            });
+            self.layers = kept.collect();
         });
     }
     pub fn paint(&self, ui: &Ui, rect: egui::Rect) {
-        let layer = ui.layer_id();
         ui.ctx().graphics_mut(|layers| {
-            let list = layers.entry(layer);
-            for item in &self.shapes {
-                let clip = item.clip_rect.intersect(rect);
-                if clip.is_positive() {
-                    list.add(clip, item.shape.clone());
+            for (layer, shapes) in &self.layers {
+                let list = layers.entry(*layer);
+                for item in shapes {
+                    let clip = item.clip_rect.intersect(rect);
+                    if clip.is_positive() {
+                        list.add(clip, item.shape.clone());
+                    }
                 }
             }
         });

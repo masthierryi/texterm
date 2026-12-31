@@ -18,11 +18,15 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> io::Result<Self> {
+        Self::start_with("ç ã é 😀").await
+    }
+
+    async fn start_with(text: &str) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let dir = tempfile::tempdir()?;
         let path = dir.path().canonicalize()?.join("main.tex");
-        std::fs::write(&path, "ç ã é 😀")?;
+        std::fs::write(&path, text)?;
         let mut meta = storage::Metadata::default();
         meta.files.insert("main".into(), "main.tex".into());
         let data = dir.path().join(".texterm");
@@ -272,6 +276,18 @@ async fn viewer_can_fetch_and_send_cursors_but_cannot_publish_updates() -> io::R
     assert_eq!(forwarded.kind, FrameKind::Awareness);
     assert_eq!(forwarded.payload, cursor);
     assert_eq!(forwarded.transfer_id, Some(1));
+    // The cursors have a limit, shared by the credential; a line of the chat is never lost to it.
+    let line = br#"{"chat":"@all","display_name":"Alice","accent":[1,2,3]}"#;
+    for _ in 0..25 {
+        send(&mut viewer, FrameKind::Awareness, cursor).await;
+    }
+    send(&mut viewer, FrameKind::Awareness, line).await;
+    timeout(Duration::from_secs(2), async {
+        while receive(&mut editor).await.payload != line {}
+    })
+    .await
+    .expect("the line arrives");
+    while let Ok(Some(Ok(_))) = timeout(Duration::from_millis(100), viewer.next()).await {}
     send(&mut viewer, FrameKind::SyncText, b"update").await;
     disconnected(&mut viewer).await;
     assert_eq!(receive(&mut editor).await, awareness::departed(1));

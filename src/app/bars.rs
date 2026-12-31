@@ -13,7 +13,7 @@ impl Texterm {
         let mode = ui::styles::menu_mode(c);
         let bottom = if style.blocks() {
             let mut height = ui::shell::toolbar_height(c);
-            if self.menu_hover && shell::blocks::is_narrow(ctx.content_rect().width(), c) {
+            if self.menu_hover && self.menu_below {
                 height += style.row_height(c) + 4.;
             }
             height
@@ -122,6 +122,10 @@ impl Texterm {
                 self.session_chat.open = true;
                 self.session_chat.focus = true;
             }
+            Some(ToolAction::Recent(folder)) => {
+                self.menu_expanded = false;
+                self.open_project(folder, ui.ctx());
+            }
             Some(ToolAction::Stop) => self.collaboration.request_end(),
             Some(ToolAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
             None => {}
@@ -195,18 +199,7 @@ impl Texterm {
         }
     }
 
-    /// How far down the text the cursor is, as Vim says it.
-    fn place(&self) -> String {
-        let buffer = self.active();
-        let (line, last) = (buffer.line(), buffer.rope().len_lines().saturating_sub(1));
-        match line {
-            0 => tr("Top").into(),
-            _ if line >= last => tr("Bottom").into(),
-            _ => format!("{}%", line * 100 / last),
-        }
-    }
-
-    /// One line of words, as in a terminal: the mode and the file on the left, the state
+    /// One line of words and symbols, as in a terminal: the mode and the file on the left, the state
     /// and where the cursor is on the right. From the right to the left, what does not
     /// fit is left out; the mode and the place always fit. Says whether the recipes are
     /// open.
@@ -229,18 +222,22 @@ impl Texterm {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             let line = message(&s.position, "line", &(buffer.line() + 1).to_string());
             let position = message(&line, "column", &(buffer.column() + 1).to_string());
-            if fits(ui, 20) {
-                word(ui, c, &self.place(), p.soft);
-            }
             word(ui, c, &position, p.fg);
             if is_document && fits(ui, 40) {
                 let is_running = self.build.is_some();
                 let format = self.format();
                 (chosen, recipe, is_open) =
                     ui::status_bar::actions(ui, s, c, &self.bindings, is_running, format);
-                let work = tr(if self.is_fast() { "fast" } else { "source" });
+                let (work, name) = match self.is_fast() {
+                    true => ("<~>", tr("Fast Mode")),
+                    false => ("</>", tr("Source")),
+                };
                 let toggle = Action::TogglePreview;
-                if toggle.fits(format) && word(ui, c, work, p.soft).clicked() {
+                if toggle.fits(format)
+                    && ui::status_bar::symbol(ui, c, work, name, p.soft)
+                        .on_hover_text(self.tip(toggle, name))
+                        .clicked()
+                {
                     chosen = Some(toggle);
                 }
             }
@@ -315,24 +312,36 @@ impl Texterm {
                 ui.add(egui::Label::new(file).truncate().selectable(false));
                 if let Some(status) = &self.build_status {
                     ui.add_space(2. * cell);
-                    ui::status_bar::build_label(ui, status);
+                    ui::status_bar::build_label(ui, &crate::privacy::message(status));
                 }
             });
         });
+        self.bar_clicks(ui.ctx(), chosen, recipe, show_problems, open_chat);
+        is_open
+    }
+
+    /// What the buttons of the bar below do, the same in every style.
+    pub(super) fn bar_clicks(
+        &mut self,
+        ctx: &Context,
+        chosen: Option<Action>,
+        recipe: Option<ui::status_bar::Way>,
+        show_problems: bool,
+        open_chat: bool,
+    ) {
         if let Some(action) = chosen {
-            self.toolbar_action(action, ui.ctx());
+            self.toolbar_action(action, ctx);
         }
         if let Some(way) = recipe {
-            self.build_as(ui.ctx(), way);
+            self.build_as(ctx, way);
         }
         if show_problems {
-            self.show_problems(ui.ctx());
+            self.show_problems(ctx);
         }
         if open_chat {
             self.session_chat.open = !self.session_chat.open;
             self.session_chat.focus = self.session_chat.open;
         }
-        is_open
     }
 
     pub(super) fn chrome(&self, ui: &Ui) {

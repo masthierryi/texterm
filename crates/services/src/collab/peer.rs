@@ -37,7 +37,10 @@ const PROTOCOL: &[u8] = b"texterm/1";
 const START: &str = "texterm://p2p/";
 /// How long the relay has to answer; without one, only a direct path is left.
 const RELAY_WAIT: Duration = Duration::from_secs(8);
-const CONNECT_WAIT: Duration = Duration::from_secs(40);
+const CONNECT_WAIT: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 40 });
+/// How long a guest who was allowed keeps the place with nothing open. The tunnel of the
+/// guest opens again by itself.
+const IDLE_WAIT: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 60 });
 /// How long a guest waits for the person at the host.
 const PERSON_WAIT: Duration = Duration::from_secs(300);
 const NAME: usize = 96;
@@ -148,7 +151,8 @@ async fn receive(
     person: Option<mpsc::Sender<Knock>>,
 ) -> io::Result<()> {
     let id = guest.remote_id();
-    let (mut send, mut receive) = guest.accept_bi().await.map_err(failed)?;
+    let first = timeout(CONNECT_WAIT, guest.accept_bi()).await?;
+    let (mut send, mut receive) = first.map_err(failed)?;
     let name = timeout(CONNECT_WAIT, receive.read_to_end(NAME)).await?;
     let name = String::from_utf8_lossy(&name.map_err(failed)?).into_owned();
     let name = crate::editor::buffer::replica::author_name(&name);
@@ -193,6 +197,7 @@ async fn receive(
                     pass(near, send, receive).await
                 });
             }
+            () = tokio::time::sleep(IDLE_WAIT), if streams.is_empty() => return Ok(()),
         }
     }
 }
@@ -441,5 +446,24 @@ mod tests {
             assert_eq!(received.unwrap(), text);
         }
         assert_eq!(seen.lock().unwrap().len(), 2);
+
+        // Who connects and says nothing leaves the place, and so does who was allowed and
+        // has nothing open. The second comes back by the same tunnel, without knocking.
+        let host = parse(&link).unwrap().host;
+        let other = endpoint(RelayMode::Disabled).await.unwrap();
+        let silent = other.connect(host.clone(), PROTOCOL).await.unwrap();
+        let idle = endpoint(RelayMode::Disabled).await.unwrap();
+        let idle = knock(&idle, &host, "Ana").await.unwrap();
+        let limit = CONNECT_WAIT + IDLE_WAIT + Duration::from_secs(5);
+        let both = async { tokio::join!(silent.closed(), idle.closed()) };
+        timeout(limit, both).await.expect("both places are free");
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        let mut stream = TcpStream::connect(address).await.unwrap();
+        stream.write_all("ação".as_bytes()).await.unwrap();
+        stream.shutdown().await.unwrap();
+        let mut back = String::new();
+        stream.read_to_string(&mut back).await.unwrap();
+        assert_eq!(back, "ação");
+        assert_eq!(seen.lock().unwrap().len(), 3);
     }
 }

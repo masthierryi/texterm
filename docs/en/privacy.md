@@ -55,9 +55,14 @@ that file.
 | Builds, that can be deleted | `%LOCALAPPDATA%\texterm` | `~/.cache/texterm` | `~/Library/Caches/texterm` |
 | Saved versions, recovery and sessions | `%LOCALAPPDATA%\texterm` | `~/.local/share/texterm` | `~/Library/Application Support/texterm` |
 
-In the log of the compiler, in error messages and in what a session writes, your home folder becomes
-`~`, and keys, passwords, invites and network addresses become `[REDACTED]`. The log has a button to
-show the original.
+On the screen, in the log of the compiler, in error messages and in what a session writes, your home
+folder becomes `~`, and keys, passwords, invites and network addresses become `[REDACTED]`. **Settings >
+General > Privacy** (`hide_user`) shows your user name again; the button of the log is the same switch. A
+field with a path shows it whole while you edit it, and **Copy path** copies the real one. A suggested
+change is signed with the name of your account only while **Display name** is empty.
+
+On Windows, the first builds of 0.1.0 kept the settings in `%USERPROFILE%\.config\texterm`. Nothing reads that
+folder any more, and it can be deleted.
 
 To erase everything, uninstall, remove these folders and the entries of texterm in the credential
 store.

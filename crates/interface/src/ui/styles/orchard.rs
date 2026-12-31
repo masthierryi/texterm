@@ -54,24 +54,6 @@ fn raised(p: Palette, rect: Rect, radius: f32) -> Shape {
     ])
 }
 
-#[test]
-fn pane_corners_cover_square_child_fills() {
-    let ctx = egui::Context::default();
-    let p = crate::theme::palette(&crate::config::Config::default());
-    let mut out = ctx.run_ui(Default::default(), |ui| {
-        Orchard.pane(
-            Brush {
-                p,
-                painter: ui.painter(),
-            },
-            Rect::from_min_size(egui::Pos2::ZERO, vec2(200., 100.)),
-            14.,
-        );
-    });
-    out.textures_delta.clear();
-    assert!(out.shapes.iter().any(|s| matches!(s.shape, Shape::Mesh(_))));
-}
-
 impl Skin for Orchard {
     fn look(&self) -> &'static Look {
         &LOOK
@@ -87,30 +69,26 @@ impl Skin for Orchard {
         rect: Rect,
         fill: Color32,
     ) -> Shape {
-        let light = |r, g, blue| {
-            let amount = if p.is_dark() { 0.36 } else { 0.42 };
-            p.frame.lerp_to_gamma(Color32::from_rgb(r, g, blue), amount)
-        };
         let corners = [
-            light(150, 92, 246),
-            light(64, 140, 255),
-            light(255, 120, 168),
-            light(48, 196, 200),
-        ];
-        let [nw, ne, sw, se] = corners;
-        let colors = [
             rect.left_top(),
             rect.right_top(),
             rect.left_bottom(),
             rect.right_bottom(),
-        ]
-        .map(|at| {
-            let uv = (at - whole.min) / whole.size();
-            nw.lerp_to_gamma(ne, uv.x)
-                .lerp_to_gamma(sw.lerp_to_gamma(se, uv.x), uv.y)
-                .gamma_multiply(fill.a() as f32 / 255.)
-        });
-        materials::blend(rect, colors)
+        ];
+        materials::blend(rect, corners.map(|at| self.window_at(p, whole, at, fill)))
+    }
+    fn window_at(&self, p: Palette, whole: Rect, at: egui::Pos2, fill: Color32) -> Color32 {
+        let light = |r, g, blue| {
+            let amount = if p.is_dark() { 0.36 } else { 0.42 };
+            p.frame.lerp_to_gamma(Color32::from_rgb(r, g, blue), amount)
+        };
+        let top = [light(150, 92, 246), light(64, 140, 255)];
+        let bottom = [light(255, 120, 168), light(48, 196, 200)];
+        let uv = (at - whole.min) / whole.size();
+        let across = |[left, right]: [Color32; 2]| left.lerp_to_gamma(right, uv.x);
+        across(top)
+            .lerp_to_gamma(across(bottom), uv.y)
+            .gamma_multiply(fill.a() as f32 / 255.)
     }
     fn bar(&self, b: Brush, rect: Rect, bar: Bar) {
         if bar == Bar::Left {
@@ -125,10 +103,6 @@ impl Skin for Orchard {
     }
     fn head(&self, _: Brush, _: Rect) {}
     fn pane(&self, b: Brush, rect: Rect, radius: f32) {
-        // Cover square fills painted by children after the pane background.
-        b.painter.add(crate::ui::widgets::corner_masks(
-            rect, radius, b.p.frame, [true; 4],
-        ));
         b.painter
             .rect_stroke(rect, radius, (1., glass(b.p, 0.55)), StrokeKind::Inside);
     }

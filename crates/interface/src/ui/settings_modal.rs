@@ -1,13 +1,14 @@
 //! The settings window.
 //!
 //! The idea: the changes are made in a draft that the program already shows, and are only
-//! written on saving. What almost nobody changes appears with "advanced settings";
-//! nothing is hidden from the search, which finds an option by its name or by what it
+//! written on saving. What almost nobody changes appears with the "advanced options" of
+//! its tab; nothing is hidden from the search, which finds an option by its name or by what it
 //! does. A page of a sleeping module does not appear.
 //!
 //! In: `Config`. Out: the draft and a `SettingsAction`.
 mod layout_page;
 mod modules_page;
+mod synonyms;
 #[cfg(test)]
 mod tests;
 
@@ -89,16 +90,30 @@ fn visible(ui: &mut Ui, label: &str) -> bool {
     }
     let hit = [label, tr(label)]
         .iter()
-        .any(|text| text.to_lowercase().contains(&q));
+        .any(|text| synonyms::finds(&q, text));
     if hit && let Some(title) = ui.data_mut(|d| d.remove_temp::<String>(Id::new(PENDING))) {
         heading(ui, &title);
     }
     hit
 }
 
-/// Whether the options few people need appear. A search always finds them.
-fn advanced(ui: &Ui, c: &Config) -> bool {
-    c.advanced_settings || !query(ui).is_empty()
+/// Whether the options few people need appear in this tab. A search always finds them.
+fn advanced(ui: &Ui, c: &Config, tab: Tab) -> bool {
+    c.advanced_tabs.contains(&tab.key()) || !query(ui).is_empty()
+}
+
+/// The switch beside the name of a tab, where it has something to show.
+fn advanced_switch(ui: &mut Ui, c: &mut Config, tab: Tab) {
+    // All that these have is common.
+    if matches!(tab, Tab::Modules | Tab::Git) {
+        return;
+    }
+    let mut on = advanced(ui, c, tab);
+    super::widgets::toggle(ui, "Advanced options", &mut on);
+    c.advanced_tabs.retain(|own| *own != tab.key());
+    if on {
+        c.advanced_tabs.push(tab.key());
+    }
 }
 
 fn heading(ui: &mut Ui, title: &str) {
@@ -113,7 +128,7 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
         let matched = [title, tr(title)]
             .iter()
-            .any(|text| text.to_lowercase().contains(&query(ui)));
+            .any(|text| super::finder::plain(text).contains(&query(ui)));
         if matched {
             // A section title that matches shows the whole section.
             heading(ui, title);
@@ -449,11 +464,9 @@ fn searchable_with_default(
                     ui.close();
                 }
             }
-            egui::ScrollArea::vertical().max_height(260.).show_rows(
-                ui,
-                height,
-                shown.len(),
-                |ui, range| {
+            egui::ScrollArea::vertical()
+                .max_height(super::widgets::list_height(ui, &button, 6.))
+                .show_rows(ui, height, shown.len(), |ui, range| {
                     for name in &shown[range] {
                         let family = typefaces
                             .then(|| crate::ui::fonts::preview(ui.ctx(), name))
@@ -476,8 +489,7 @@ fn searchable_with_default(
                             ui.close();
                         }
                     }
-                },
-            );
+                });
             super::widgets::description(
                 ui,
                 if typefaces {
@@ -603,6 +615,10 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
         toggle(ui, &s.ai_context, &mut c.ai_include_active_context);
         if !c.ai_include_active_context && c.ghost_text_enabled {
             ui.add(egui::Label::new(egui::RichText::new(&s.ai_privacy).weak()).wrap());
+        } else if c.ghost_text_enabled {
+            ui.weak(tr(
+                "Suggestions also send the titles, the first paragraph and the repeated names of the document, up to about 2,000 characters.",
+            ));
         }
         if visible(ui, &s.ai_url) {
             ui.add_space(4.);
@@ -620,13 +636,16 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
                 }
             });
         }
-        row(ui, &s.ai_url, |ui| {
-            ui.add(
-                super::widgets::field(ui, &mut c.ai_base_url)
-                    .id_salt("settings_ai_base_url")
-                    .desired_width(ui.available_width()),
-            );
-        });
+        let is_known = PROVIDERS.iter().any(|known| known.0 == p.ai_base_url);
+        if !is_known || advanced(ui, &p, Tab::Ai) {
+            row(ui, &s.ai_url, |ui| {
+                ui.add(
+                    super::widgets::field(ui, &mut c.ai_base_url)
+                        .id_salt("settings_ai_base_url")
+                        .desired_width(ui.available_width()),
+                );
+            });
+        }
         row(ui, &s.ai_model, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let dashboard = PROVIDERS
@@ -747,12 +766,17 @@ fn collaboration(
                     "Only devices of your Tailscale network can join, and Tailscale encrypts the traffic."
                 }
                 CollabBindMode::Direct => {
-                    text_row(ui, "Relay", &mut c.collab_relay, "public, none, or an address");
-                    "People on any network join with the invite, and you allow each one. The text is encrypted from end to end. A relay helps the computers find each other: it sees the addresses of both, when and how much, never the text. The public one is run by n0, the makers of iroh, without guarantees; \"none\" works only when a direct path exists."
+                    "Participants on any network join with the invite, and each one waits for approval. The text is encrypted from end to end."
                 }
             };
             if query(ui).is_empty() {
                 ui.add(egui::Label::new(egui::RichText::new(tr(who)).weak()).wrap());
+            }
+            if !advanced(ui, &p, Tab::Collaboration) {
+                return;
+            }
+            if c.collab_bind_mode == CollabBindMode::Direct {
+                relay(ui, &mut c.collab_relay);
             }
             row(ui, "Port", |ui| {
                 let id = Id::new(PORT_INPUT);
@@ -919,6 +943,9 @@ fn network(ui: &mut Ui, c: &mut Config) {
     let p = c.clone();
     card(ui, &p, "Network", |ui| {
         toggle(ui, "Offline mode", &mut c.offline);
+        if !advanced(ui, &p, Tab::General) {
+            return;
+        }
         ui.add_enabled_ui(c.offline, |ui| {
             let name = "Offline mode blocks sessions";
             toggle(ui, name, &mut c.offline_blocks_session);
@@ -940,15 +967,9 @@ fn network(ui: &mut Ui, c: &mut Config) {
 
 fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
-    card(ui, &p, "Settings", |ui| {
-        toggle(ui, "Show advanced settings", &mut c.advanced_settings);
-        if visible(ui, "Show advanced settings") {
-            ui.weak(tr("Applies to every page of the settings."));
-        }
-    });
     card(ui, &p, &s.file_menu, |ui| {
         toggle(ui, &s.auto_save, &mut c.auto_save);
-        if advanced(ui, &p) {
+        if advanced(ui, &p, Tab::General) {
             ui.add_enabled_ui(c.auto_save, |ui| {
                 toggle(ui, "On pause", &mut c.auto_save_on_pause);
                 row(ui, "Idle delay", |ui| {
@@ -970,9 +991,12 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             ui,
             vec![
                 (&s.hints, &mut c.show_hints_on_startup),
-                (&s.menu_hint, &mut c.show_menu_hint),
+                ("Always open the last project", &mut c.open_last_project),
             ],
         );
+        if advanced(ui, &p, Tab::General) {
+            toggle(ui, &s.menu_hint, &mut c.show_menu_hint);
+        }
         let languages = languages();
         let items: Vec<_> = languages
             .iter()
@@ -982,8 +1006,16 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             items[i].1.into()
         });
     });
+    card(ui, &p, "Privacy", |ui| {
+        toggle(ui, "Hide my user name", &mut c.hide_user);
+        if visible(ui, "Hide my user name") {
+            ui.weak(tr(
+                "Your folder appears as ~ in the interface, in the messages and in the log.",
+            ));
+        }
+    });
     network(ui, c);
-    if advanced(ui, &p) {
+    if advanced(ui, &p, Tab::General) {
         card(ui, &p, &s.project_state, |ui| {
             match buttons(ui, &p, &[&s.clear_project_state, &s.clear_all_states]) {
                 Some(0) => *result = Some(SettingsAction::ClearState(false)),
@@ -1089,7 +1121,10 @@ fn spelling(ui: &mut Ui, c: &mut Config, result: &mut Option<SettingsAction>) {
                         download(ui.ctx(), language);
                     }
                     if let Some(Download::Failed(reason)) = other {
-                        ui.colored_label(ui.visuals().error_fg_color, tr(&reason));
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            crate::privacy::message(&reason),
+                        );
                     }
                 }
             });
@@ -1115,14 +1150,14 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
                 (&s.wrap, &mut c.word_wrap),
                 (&s.line_numbers, &mut c.line_numbers),
                 (&s.relative, &mut c.relative_line_numbers),
-                (&s.show_column_guide, &mut c.show_column_guide),
             ],
         );
-        row(ui, &s.column_guide_position, |ui| {
-            slider(ui, &mut c.column_guide_position, 1..=1000);
-        });
-        if advanced(ui, &p) {
+        if advanced(ui, &p, Tab::Editor) {
             use crate::config::UndoGrouping;
+            toggle(ui, &s.show_column_guide, &mut c.show_column_guide);
+            row(ui, &s.column_guide_position, |ui| {
+                slider(ui, &mut c.column_guide_position, 1..=1000);
+            });
             row(ui, &s.column_guide_width, |ui| {
                 slider(ui, &mut c.column_guide_width, 0.5..=8.0);
             });
@@ -1153,18 +1188,20 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
     if c.has(Module::Spelling) || c.has(Module::Grammar) {
         spelling(ui, c, result);
     }
-    card(ui, &p, &s.caret_settings, |ui| {
-        toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
-        let cursor = theme::palette(c).cursor;
-        theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
-        row(ui, &s.cursor_width, |ui| {
-            slider(ui, &mut c.cursor_width, 1.0..=8.0);
+    if advanced(ui, &p, Tab::Editor) {
+        card(ui, &p, &s.caret_settings, |ui| {
+            toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
+            let cursor = theme::palette(c).cursor;
+            theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
+            row(ui, &s.cursor_width, |ui| {
+                slider(ui, &mut c.cursor_width, 1.0..=8.0);
+            });
+            if visible(ui, &s.cursor_width) {
+                ui.weak(&s.vim_block_note);
+            }
         });
-        if visible(ui, &s.cursor_width) {
-            ui.weak(&s.vim_block_note);
-        }
-    });
-    if advanced(ui, &p) && c.has(Module::Folding) {
+    }
+    if advanced(ui, &p, Tab::Editor) && c.has(Module::Folding) {
         card(ui, &p, &s.folding_options, |ui| {
             toggles(
                 ui,
@@ -1197,7 +1234,7 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.editor_font_size, 8.0..=36.0);
         });
-        if advanced(ui, &p) {
+        if advanced(ui, &p, Tab::Editor) {
             row(ui, &s.gutter_width, |ui| {
                 slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
             });
@@ -1234,6 +1271,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         if c.ui_style != old {
             // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
+        }
+        if !advanced(ui, &p, Tab::Appearance) {
+            return;
         }
         toggle(
             ui,
@@ -1299,7 +1339,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         if visible(ui, &s.theme) {
             super::themes::gallery(ui, c);
         }
-        if !advanced(ui, &p) {
+        if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
         let p = theme::palette(c);
@@ -1354,7 +1394,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 super::styles::backdrop::set_transparency(c, true);
             }
         });
-        if !advanced(ui, &p) {
+        if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
         row(ui, &s.backdrop_noise, |ui| {
@@ -1384,41 +1424,40 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             });
         }
     });
-    card(ui, &p, &s.window_card_title, |ui| {
-        choice(
-            ui,
-            &s.controls,
-            &mut c.window_controls_style,
-            &[
-                ("auto", &s.match_style),
-                ("dots", &s.dots),
-                ("mac", &s.mac),
-                ("symbols", &s.symbols),
-            ],
-        );
-        toggle(ui, &s.always_on_top, &mut c.always_on_top);
-        if !advanced(ui, &p) {
-            return;
-        }
-        pick(
-            ui,
-            &s.always_on_top_indicator,
-            &mut c.always_on_top_indicator,
-            &[
-                (PinIndicator::Glow, &s.pin_indicator_glow),
-                (PinIndicator::Circle, &s.pin_indicator_circle),
-            ],
-        );
-    });
-    card(ui, &p, &s.tabs_card, |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.editor_tabs, &mut c.enable_editor_tabs),
-                (&s.viewer_tabs, &mut c.enable_viewer_tabs),
-            ],
-        );
-    });
+    if advanced(ui, &p, Tab::Appearance) {
+        card(ui, &p, &s.window_card_title, |ui| {
+            choice(
+                ui,
+                &s.controls,
+                &mut c.window_controls_style,
+                &[
+                    ("auto", &s.match_style),
+                    ("dots", &s.dots),
+                    ("mac", &s.mac),
+                    ("symbols", &s.symbols),
+                ],
+            );
+            toggle(ui, &s.always_on_top, &mut c.always_on_top);
+            pick(
+                ui,
+                &s.always_on_top_indicator,
+                &mut c.always_on_top_indicator,
+                &[
+                    (PinIndicator::Glow, &s.pin_indicator_glow),
+                    (PinIndicator::Circle, &s.pin_indicator_circle),
+                ],
+            );
+        });
+        card(ui, &p, &s.tabs_card, |ui| {
+            toggles(
+                ui,
+                vec![
+                    (&s.editor_tabs, &mut c.enable_editor_tabs),
+                    (&s.viewer_tabs, &mut c.enable_viewer_tabs),
+                ],
+            );
+        });
+    }
     card(ui, &p, &s.typography, |ui| {
         let style_font = super::styles::active(c).default_ui_font().0;
         let default = crate::i18n::message(&s.style_default_font, "font", style_font);
@@ -1434,6 +1473,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
+        if !advanced(ui, &p, Tab::Appearance) {
+            return;
+        }
         choice(
             ui,
             &s.icon_style_label,
@@ -1450,7 +1492,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
     });
-    if !advanced(ui, &p) {
+    if !advanced(ui, &p, Tab::Appearance) {
         return;
     }
     if query(ui).is_empty() {
@@ -1570,45 +1612,47 @@ fn compilation(
             });
         }
     });
-    card(ui, &p, &s.cache_options, |ui| {
-        if visible(ui, &s.cache_options) {
-            if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
-                ui.add(egui::Label::new(egui::RichText::new(&s.cache_info).weak()).wrap());
-            }
-            ui.horizontal_wrapped(|ui| {
-                use crate::compiler::runner;
-                if super::widgets::tool_text(ui, &p, &s.clean_build).clicked() {
-                    *result = Some(SettingsAction::ClearProject);
+    if advanced(ui, &p, Tab::Compilation) {
+        card(ui, &p, &s.cache_options, |ui| {
+            if visible(ui, &s.cache_options) {
+                if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
+                    ui.add(egui::Label::new(egui::RichText::new(&s.cache_info).weak()).wrap());
                 }
-                let clear = super::widgets::tool_text(ui, &p, &s.clear_caches).clicked();
-                let id = Id::new("settings_cache_usage");
-                let cached = ctx.data(|data| data.get_temp::<String>(id));
-                let label = if !clear && let Some(label) = cached {
-                    label
-                } else {
-                    let result = if clear {
-                        runner::clear_build_caches().and_then(|_| runner::cache_usage())
+                ui.horizontal_wrapped(|ui| {
+                    use crate::compiler::runner;
+                    if super::widgets::tool_text(ui, &p, &s.clean_build).clicked() {
+                        *result = Some(SettingsAction::ClearProject);
+                    }
+                    let clear = super::widgets::tool_text(ui, &p, &s.clear_caches).clicked();
+                    let id = Id::new("settings_cache_usage");
+                    let cached = ctx.data(|data| data.get_temp::<String>(id));
+                    let label = if !clear && let Some(label) = cached {
+                        label
                     } else {
-                        runner::cache_usage()
+                        let result = if clear {
+                            runner::clear_build_caches().and_then(|_| runner::cache_usage())
+                        } else {
+                            runner::cache_usage()
+                        };
+                        let label = match result {
+                            Ok(bytes) => format!(
+                                "{}: {:.1} {}",
+                                s.cache_usage,
+                                bytes as f64 / 1048576.,
+                                s.cache_unit
+                            ),
+                            Err(error) => format!("{}: {}", s.cache_error, error),
+                        };
+                        ctx.data_mut(|data| data.insert_temp(id, label.clone()));
+                        label
                     };
-                    let label = match result {
-                        Ok(bytes) => format!(
-                            "{}: {:.1} {}",
-                            s.cache_usage,
-                            bytes as f64 / 1048576.,
-                            s.cache_unit
-                        ),
-                        Err(error) => format!("{}: {}", s.cache_error, error),
-                    };
-                    ctx.data_mut(|data| data.insert_temp(id, label.clone()));
-                    label
-                };
-                ui.weak(label);
-            });
-        }
-        toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
-    });
-    if c.has(Module::Images) {
+                    ui.weak(label);
+                });
+            }
+            toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
+        });
+    }
+    if advanced(ui, &p, Tab::Compilation) && c.has(Module::Images) {
         images(ui, c, s);
     }
     if c.has(Module::Fast) {
@@ -1664,13 +1708,13 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 (PageView::Beside, "Page beside the code"),
             ],
         );
+        if !advanced(ui, &p, Tab::Compilation) {
+            return;
+        }
         if c.page_view != PageView::Off {
             row(ui, "Characters per line", |ui| {
                 ui.add(egui::DragValue::new(&mut c.page_columns).range(40..=200));
             });
-        }
-        if !advanced(ui, &p) {
-            return;
         }
         for (label, value) in [
             (&s.equation_alignment, &mut c.equation_alignment),
@@ -1692,10 +1736,60 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
     });
 }
 
+/// The computer in the middle of a direct session: which one, when it is needed and what it
+/// sees.
+fn relay(ui: &mut Ui, relay: &mut String) {
+    let kinds = [
+        ("public", "Public"),
+        ("none", "None"),
+        ("https://", "Own address"),
+    ];
+    // Anything that is not one of the two words is an address.
+    let kind = |relay: &str| match relay.trim() {
+        "public" => "public",
+        "none" => "none",
+        _ => "https://",
+    };
+    let old = kind(relay);
+    let mut now = old.to_owned();
+    choice(
+        ui,
+        "Relay",
+        &mut now,
+        &kinds.map(|(id, name)| (id, tr(name))),
+    );
+    if now != old {
+        *relay = now.clone();
+    }
+    let why = match now.as_str() {
+        "public" => {
+            "The relay of n0, the makers of iroh. Free, without an account and without a guarantee of service."
+        }
+        "none" => {
+            "Only a direct connection. The most private choice; it may fail behind a firewall or a mobile network."
+        }
+        _ => {
+            text_row(
+                ui,
+                "Address of the relay",
+                relay,
+                "https://relay.example.org",
+            );
+            "A relay on an own server. The invite carries the address, and the guests need no setting."
+        }
+    };
+    if query(ui).is_empty() {
+        let what = "A relay is a server that helps two computers find each other, and passes the encrypted traffic on when no direct path exists. It sees the network addresses, the times and the volume, never the text.";
+        for text in [why, what] {
+            ui.add(egui::Label::new(egui::RichText::new(tr(text)).weak()).wrap());
+        }
+    }
+}
+
 /// What only TeX has.
 fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
-    card(ui, &p, &s.compiler_mode, |ui| {
+    card(ui, &p, &s.compile_tab, |ui| {
         toolchain_picker(ui, c, s);
         let mut items = vec![
             ("last_used", s.last_used.as_str()),
@@ -1725,6 +1819,9 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             },
         );
     });
+    if !advanced(ui, &p, Tab::Latex) {
+        return;
+    }
     card(ui, &p, "Speed", |ui| {
         toggle(ui, &s.precompile_preamble, &mut c.precompile_preamble);
         if c.has(Module::Tikz) {
@@ -1741,20 +1838,18 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             );
         });
     }
-    if advanced(ui, &p) {
-        card(ui, &p, &s.draft_options, |ui| {
-            toggles(
-                ui,
-                vec![
-                    (&s.draft_show_images, &mut c.draft_show_images),
-                    (&s.draft_show_tikz, &mut c.draft_show_tikz),
-                    (&s.draft_show_tables, &mut c.draft_show_tables),
-                    (&s.draft_show_listings, &mut c.draft_show_listings),
-                    (&s.draft_resolve_references, &mut c.draft_resolve_references),
-                ],
-            );
-        });
-    }
+    card(ui, &p, &s.draft_options, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.draft_show_images, &mut c.draft_show_images),
+                (&s.draft_show_tikz, &mut c.draft_show_tikz),
+                (&s.draft_show_tables, &mut c.draft_show_tables),
+                (&s.draft_show_listings, &mut c.draft_show_listings),
+                (&s.draft_resolve_references, &mut c.draft_resolve_references),
+            ],
+        );
+    });
     if !c.has(Module::Images) {
         return;
     }
@@ -1776,7 +1871,7 @@ pub(super) fn program_status(
     site: &str,
     find: impl FnOnce() -> Option<String>,
 ) {
-    let id = Id::new(("program_status", key));
+    let id = Id::new(("program_status", key, crate::privacy::hides_user()));
     let now = ui.input(|i| i.time);
     let known = ui.data(|d| d.get_temp::<(f64, Option<String>)>(id));
     let status = known.filter(|(at, _)| now - *at < 10.).unwrap_or_else(|| {
@@ -1803,22 +1898,19 @@ pub(super) fn program_status(
 /// A field for a path or an option, with what it stands for when empty.
 fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
     row(ui, label, |ui| {
-        ui.add(
-            super::widgets::field(ui, value)
-                .id_salt(label)
-                .hint_text(tr(empty))
-                .desired_width(ui.available_width()),
-        );
+        let width = ui.available_width();
+        super::widgets::path_field(ui, label, value, |field| {
+            field.hint_text(tr(empty)).desired_width(width)
+        });
     });
 }
 
 pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
     let find = || {
-        Some(
-            crate::programs::find("typst", &c.typst_program)?
-                .display()
-                .to_string(),
-        )
+        Some(crate::privacy::shown(crate::programs::find(
+            "typst",
+            &c.typst_program,
+        )?))
     };
     let key = ("typst", &c.typst_program);
     program_status(ui, c, key, "https://typst.app/open-source", find);
@@ -1827,11 +1919,10 @@ pub(super) fn typst_program(ui: &mut Ui, c: &Config) {
 pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
     use crate::compiler::runner::markup;
     let pandoc = || {
-        Some(
-            crate::programs::find("pandoc", &c.pandoc_program)?
-                .display()
-                .to_string(),
-        )
+        Some(crate::privacy::shown(crate::programs::find(
+            "pandoc",
+            &c.pandoc_program,
+        )?))
     };
     let key = ("pandoc", &c.pandoc_program);
     program_status(ui, c, key, "https://pandoc.org", pandoc);
@@ -1843,7 +1934,7 @@ pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
     );
     program_status(ui, c, key, "", || {
         let (engine, path) = markup::pdf_engine(c)?;
-        Some(format!("{engine} → PDF  ({})", path.display()))
+        Some(format!("{engine} → PDF  ({})", crate::privacy::shown(path)))
     });
 }
 
@@ -1861,6 +1952,12 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
                 &mut c.typst_program,
                 "Detected automatically",
             );
+            if query(ui).is_empty() {
+                ui.weak(tr("Fast Mode is not available for Typst; with compilation on save, its PDF serves as the preview."));
+            }
+            if !advanced(ui, &p, Tab::Markup) {
+                return;
+            }
             text_row(
                 ui,
                 "Fonts folder (--font-path)",
@@ -1886,9 +1983,6 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
                 ],
             );
             text_row(ui, "Features (--features)", &mut c.typst_features, "None");
-            if query(ui).is_empty() {
-                ui.weak(tr("Fast Mode is not available for Typst; with compilation on save, its PDF serves as the preview."));
-            }
         });
     }
     if !c.has(Module::MarkdownPdf) {
@@ -1909,12 +2003,20 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
         choice(ui, "PDF engine", &mut c.markdown_engine, &engines);
         choice(
             ui,
-            "Style of the document",
+            "PDF appearance",
             &mut c.markdown_style,
             &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
         );
-        text_row(ui, "Custom style file", &mut c.markdown_style_file, "None");
-        if visible(ui, "Custom style file") {
+        if !advanced(ui, &p, Tab::Markup) {
+            return;
+        }
+        text_row(
+            ui,
+            "Custom appearance file",
+            &mut c.markdown_style_file,
+            "None",
+        );
+        if visible(ui, "Custom appearance file") {
             let engine = match c.markdown_engine.as_str() {
                 "auto" => markup::pdf_engine(c).map_or("lualatex", |(engine, _)| engine),
                 engine => engine,
@@ -1938,6 +2040,9 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &mut c.pdf_view_mode,
             &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
         );
+        if !advanced(ui, &p, Tab::Pdf) {
+            return;
+        }
         toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
         choice(
             ui,
@@ -1949,9 +2054,6 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 ("hidden", tr("Hidden")),
             ],
         );
-        if !advanced(ui, &p) {
-            return;
-        }
         choice(
             ui,
             &s.pdf_strip,
@@ -1977,9 +2079,11 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 ),
             ],
         );
-        row(ui, "Color that marks the word", |ui| {
-            ui.color_edit_button_srgba_unmultiplied(&mut c.synctex_color);
-        });
+        if advanced(ui, &p, Tab::Pdf) {
+            row(ui, "Color that marks the word", |ui| {
+                ui.color_edit_button_srgba_unmultiplied(&mut c.synctex_color);
+            });
+        }
     });
     card(ui, &p, &s.pdf_colors, |ui| {
         picker(
@@ -1997,7 +2101,9 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 (&s.invert_colors, &mut c.pdf_invert_colors),
             ],
         );
-
+        if !advanced(ui, &p, Tab::Pdf) {
+            return;
+        }
         for (label, color, follow) in [
             (
                 &s.foreground,
@@ -2030,7 +2136,7 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
         });
     });
-    if advanced(ui, &p) {
+    if advanced(ui, &p, Tab::Pdf) {
         card(ui, &p, &s.canvas, |ui| {
             toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
             if !c.pdf_canvas_match_theme {
@@ -2045,7 +2151,8 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-/// The search field at the top of the column. Gives back what is searched, in lower case.
+/// The search field at the top of the column. Gives back what is searched, in lower case
+/// and without accents.
 fn search_field(ui: &mut Ui, s: &Strings) -> String {
     let id = Id::new("settings_search_text");
     let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
@@ -2056,7 +2163,7 @@ fn search_field(ui: &mut Ui, s: &Strings) -> String {
             .margin(egui::vec2(10., 6.))
             .desired_width(f32::INFINITY),
     );
-    let q = search.trim().to_lowercase();
+    let q = super::finder::plain(search.trim());
     ui.data_mut(|d| {
         d.insert_temp(id, search);
         d.insert_temp(Id::new(QUERY), q.clone());
@@ -2082,9 +2189,20 @@ pub enum Tab {
     Collaboration,
 }
 
+impl Tab {
+    /// Its name in `config.toml`.
+    fn key(self) -> String {
+        format!("{self:?}").to_lowercase()
+    }
+}
+
 /// Each tab: the icon, the name and whether its module is awake.
 fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'static str, &'a str)> {
     let has_markup = c.has(Module::Typst) || c.has(Module::MarkdownPdf);
+    let markup_icon = match c.has(Module::MarkdownPdf) {
+        true => "markdown",
+        false => "typst",
+    };
     let all = [
         (Tab::General, "sliders", s.general.as_str(), true),
         (Tab::Modules, "modules", "Modules", true),
@@ -2093,7 +2211,7 @@ fn tabs<'a>(c: &Config, s: &'a Strings) -> Vec<(Tab, &'static str, &'a str)> {
         (Tab::Layout, "panel_left", "Layout", true),
         (Tab::Compilation, "play", &s.compile_tab, true),
         (Tab::Latex, "tex", "LaTeX", c.has(Module::Latex)),
-        (Tab::Markup, "markdown", "Typst and Markdown", has_markup),
+        (Tab::Markup, markup_icon, c.modules.markup_tab(), has_markup),
         (Tab::Pdf, "pdf", &s.pdf_viewer_tab, c.has(Module::Pdf)),
         (Tab::Git, "branch", "Git", c.has(Module::Git)),
         (Tab::Ai, "ai", &s.ai_assistant, c.has(Module::Ai)),
@@ -2242,12 +2360,21 @@ pub fn show(
             let footer = row.ceil() + air;
             let (body, foot) = page.split_top_bottom_at_y(page.bottom() - footer);
             ui.scope_builder(inside(body), |ui| {
-                if has_shell {
+                {
                     let name = tabs.iter().find(|(own, ..)| own == tab);
                     let name = name.map_or("", |(.., name)| *name);
                     let title = if searching { "Search results" } else { name };
-                    let font = super::fonts::strong(ui.ctx(), c.ui_font_size * 22. / 13.);
-                    ui.label(egui::RichText::new(tr(title)).font(font));
+                    let size = if has_shell { 22. / 13. } else { 1. };
+                    let font = super::fonts::strong(ui.ctx(), c.ui_font_size * size);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(tr(title)).font(font));
+                        let right = egui::Layout::right_to_left(egui::Align::Center);
+                        ui.with_layout(right, |ui| {
+                            if !searching {
+                                advanced_switch(ui, c, *tab);
+                            }
+                        });
+                    });
                     ui.add_space(2.);
                 }
                 let width = ui.available_width();
@@ -2383,9 +2510,8 @@ pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
     );
     if c.tex_distribution == "Custom" {
         row(ui, &s.tex_bin, |ui| {
-            ui.add(
-                super::widgets::field(ui, &mut c.tex_custom_bin_dir).id_salt("tex_custom_bin_dir"),
-            );
+            let path = &mut c.tex_custom_bin_dir;
+            super::widgets::path_field(ui, "tex_custom_bin_dir", path, |field| field);
         });
     }
 }

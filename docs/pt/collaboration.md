@@ -72,8 +72,8 @@ separadamente. O próprio Tailscale pode usar um retransmissor quando não há c
 
 ### Configurar a conexão direta
 
-1. Selecione **Direta**. Em **Retransmissor**, use `public` para o serviço padrão da n0, `none` para
-   desativar a retransmissão ou a URL de um retransmissor próprio.
+1. Selecione **Direta**. Em **Retransmissor**, use **Público** para o serviço padrão da n0, **Nenhum** para
+   desativar a retransmissão ou **Endereço próprio** para um retransmissor próprio.
 2. Inicie a sessão e envie o convite em privado. O convidado precisa de uma versão do texterm com
    suporte direto e acesso à internet para usar o retransmissor público. Uma compilação com
    `--no-default-features` não inclui sessões diretas.
@@ -81,7 +81,7 @@ separadamente. O próprio Tailscale pode usar um retransmissor quando não há c
    pode reutilizar a autorização anterior.
 
 O retransmissor vê os endereços de rede, os horários e o volume de tráfego. Não lê o texto cifrado de
-ponta a ponta. O serviço público da n0 não tem garantia de disponibilidade. Com `none`, a conexão
+ponta a ponta. O serviço público da n0 não tem garantia de disponibilidade. Com **Nenhum**, a conexão
 depende de um caminho direto. Redes restritivas podem exigir Tailscale ou um retransmissor próprio.
 
 ### Executar um retransmissor
@@ -99,7 +99,7 @@ do Docker Compose. É necessário um servidor público e um nome DNS apontando p
    docker compose up -d
    ```
 
-4. No anfitrião, informe a URL HTTPS em **Retransmissor**, por exemplo `https://relay.example.org`.
+4. No anfitrião, selecione **Endereço próprio** em **Retransmissor** e informe a URL HTTPS, por exemplo `https://relay.example.org`.
    Inicie uma nova sessão e envie o novo convite. Ele contém o endereço do retransmissor do anfitrião.
 
 O retransmissor encaminha tráfego cifrado e não hospeda o projeto. Para executar a sessão inteira em
@@ -153,7 +153,7 @@ estiver ativa. Convites e chat não são armazenados no banco da sessão.
 - **Anfitrião não encontrado:** Confira se a sessão está aberta e se o convite está completo e atual.
 - **Este computador:** O convite funciona apenas no computador anfitrião. Use Tailscale ou Direta para acesso remoto.
 - **Tailscale:** Confira a conexão dos dispositivos, o compartilhamento, as regras de acesso e o firewall.
-- **Direta:** Confira o pedido de autorização e o código. Se `none` falhar, tente `public`. Redes restritivas podem exigir Tailscale ou um retransmissor próprio.
+- **Direta:** Confira o pedido de autorização e o código. Se **Nenhum** falhar, tente **Público**. Redes restritivas podem exigir Tailscale ou um retransmissor próprio.
 - **Convite recusado:** Peça o convite atual ao anfitrião. Trocar o convite revoga o anterior.
 
 ## Sugestões de mudança

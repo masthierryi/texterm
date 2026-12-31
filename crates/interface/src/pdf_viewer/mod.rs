@@ -535,7 +535,12 @@ fn window_tip(c: &Config) -> &'static str {
 /// The background behind the sheets: a gray that gets lighter in the middle, like a desk
 /// under a lamp. A fan of triangles from the center to the edge; the graphics card makes
 /// the transition.
-fn desk(area: Rect, p: crate::theme::Palette) -> egui::Shape {
+fn desk(
+    painter: &egui::Painter,
+    area: Rect,
+    corners: egui::CornerRadius,
+    p: crate::theme::Palette,
+) {
     let (middle, edge) = if p.is_dark() {
         (
             p.bg.lerp_to_gamma(p.fg, 0.14),
@@ -573,8 +578,20 @@ fn desk(area: Rect, p: crate::theme::Palette) -> egui::Shape {
         }
     }
     // What the rings do not reach in the corners has the color of the edge.
-    let ground = egui::Shape::rect_filled(area, 0., edge.to_opaque());
-    egui::Shape::Vec(vec![ground, mesh.into()])
+    // So has a round corner: the rings stay out of the strips where one is.
+    painter.rect_filled(area, corners, edge.to_opaque());
+    let round = f32::from(corners.nw.max(corners.sw));
+    let (mut top, mut middle, mut bottom) = (area, area, area);
+    middle.min.y += f32::from(corners.nw);
+    middle.max.y -= f32::from(corners.sw);
+    (top.max.y, bottom.min.y) = (middle.min.y, middle.max.y);
+    for strip in [
+        top.shrink2(vec2(round, 0.)),
+        middle,
+        bottom.shrink2(vec2(round, 0.)),
+    ] {
+        painter.with_clip_rect(strip).add(mesh.clone());
+    }
 }
 
 /// A short notice over the sheets, below and in the middle.
@@ -1411,7 +1428,6 @@ impl PdfView {
         } else {
             paper_surface(c, page_bg)
         };
-        let base = crate::ui::styles::backdrop::pane_base(c);
         let frame = style.pane_frame(c, theme);
         let radius = frame.map_or(0, |f| f.radius as u8);
         let top = if below_tabs || is_on_top { 0 } else { radius };
@@ -1422,16 +1438,6 @@ impl PdfView {
             sw: bottom,
             se: bottom,
         };
-        if radius > 0 {
-            // The background excludes this whole rectangle. Gives back only the four
-            // corner pieces, behind the rounded surface, once.
-            painter.add(crate::ui::widgets::corner_masks(
-                area,
-                radius.into(),
-                base,
-                [top > 0, top > 0, bottom > 0, bottom > 0],
-            ));
-        }
         let paint_region = |rect: Rect, color: Color32| {
             if radius == 0 {
                 painter.rect_filled(rect, 0., color);
@@ -1455,7 +1461,7 @@ impl PdfView {
             painter.rect_filled(area, 0., tint);
             crate::ui::styles::blocks::binding(&painter, area);
         } else if is_desk {
-            painter.add(desk(area, theme));
+            desk(&painter, area, corners, theme);
             if self.image.is_none() {
                 let shadow = egui::Shadow {
                     offset: [0, 6],
@@ -1681,13 +1687,6 @@ impl PdfView {
             let cut = [is_on_top, is_on_top, !is_on_top, !is_on_top];
             let [nw, ne, sw, se] = cut.map(|is_cut| if is_cut { radius } else { 0 });
             corners = egui::CornerRadius { nw, ne, sw, se };
-            let base = crate::ui::styles::backdrop::pane_base(c);
-            painter.add(crate::ui::widgets::corner_masks(
-                rect,
-                radius.into(),
-                base,
-                cut,
-            ));
         }
         if style.blocks() {
             let plank = crate::ui::styles::blocks::wood(ui.ctx(), rect, theme.is_dark());

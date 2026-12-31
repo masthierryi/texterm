@@ -248,7 +248,9 @@ egui::Frame::popup(ui.style()).show(ui,|ui|ui.label(tr("Server stopped. Git Sync
             .and_then(|t| t.checked_duration_since(now))
         {
             ctx.request_repaint_after(wait);
+            // A menu that misses a frame closes.
             if cached_resize
+                && !egui::Popup::is_any_open(ctx)
                 && (changing
                     || ctx.input(|i| {
                         i.events.iter().all(|event| {

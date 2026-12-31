@@ -71,7 +71,12 @@ fn welcome_offers_documents_and_recents_in_all_styles() {
         let text = draw(&ctx, &mut app, vec2(1920., 1080.), vec![]);
         assert!(text.contains("Recent projects"), "{style}");
         assert!(
-            text.contains("New document") && text.contains("Create temp file"),
+            text.matches("Blank project").count() == 1 && !text.contains("New document"),
+            "{style}"
+        );
+        assert!(
+            text.contains("Show when no project is open")
+                && text.contains("Always open the last project"),
             "{style}"
         );
         assert!(text.contains(dir.path().file_name().unwrap().to_str().unwrap()));
@@ -85,6 +90,21 @@ fn welcome_offers_documents_and_recents_in_all_styles() {
             "{style}: {popup}"
         );
     }
+}
+
+#[test]
+fn a_blank_project_leaves_the_folder_and_asks_about_the_text() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("main.tex"), "ação 😀").unwrap();
+    let (ctx, mut app) = bare_app(plain());
+    app.open_folder(dir.path().to_owned(), false);
+    app.home = Some(ui::home::Home::new(ui::home::Page::Start));
+    app.buffers[0].insert("new", 4);
+    app.request(Pending::Blank, &ctx);
+    assert!(matches!(app.pending, Some(Pending::Blank)) && app.home.is_some());
+    app.finish(Pending::Blank, &ctx);
+    assert!(app.home.is_none() && app.project.project_root.is_none());
+    assert!(app.buffers.len() == 1 && app.active().path.is_none() && app.active().len() == 0);
 }
 
 #[test]

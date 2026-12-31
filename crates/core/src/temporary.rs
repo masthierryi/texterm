@@ -1,5 +1,8 @@
-//! Named temporary documents. Only names registered here may expire, so putting
-//! unrelated files in the same directory never schedules them for deletion.
+//! Named temporary documents, for a text that does not deserve a folder yet.
+//!
+//! The idea: only names registered here may expire, so putting unrelated files in the same
+//! directory never schedules them for deletion. In: a name and a format. Out: the file, and
+//! the ones that expired.
 use crate::{
     files::{folders::local_dir, paths::same_source, write_data_file},
     format::Format,
