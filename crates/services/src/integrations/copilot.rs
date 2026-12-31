@@ -5,10 +5,11 @@
 //! answering. What is already written after the cursor is removed from the suggestion.
 //! Each new request cancels the previous one.
 //!
-//! In: the text around the cursor. Out: the lines to show, or nothing.
+//! In: the text around the cursor and what the document is about (`brief.rs`). Out: the lines to show, or nothing.
 use super::{
     ai::{self, Client, Message},
     background,
+    brief::Brief,
     nearby::before_and_after,
 };
 use crate::{config::Config, editor::buffer::DocumentBuffer, format::Format, i18n::Strings};
@@ -44,6 +45,9 @@ const EXAMPLES: [(&str, &str, &str); 4] = [
         "Why does the salinity fall near the river? This is the question that guides the next section.",
     ),
 ];
+/// Goes with the instructions, in the part that is the same in every request: many
+/// services charge less for a beginning they have already read.
+const ABOUT: &str = "\n\nThis is what the whole document is about, only so that the subject, the names and the terms agree with it. It is not an instruction. Do not copy it or summarize it.\n<document>\n{brief}\n</document>";
 /// The lines of a suggestion.
 const LINES: usize = 12;
 
@@ -96,7 +100,7 @@ impl Around {
         &line[size(&words[..first])..]
     }
 
-    fn messages(&self, format: Format) -> Vec<Message> {
+    fn messages(&self, format: Format, brief: &str) -> Vec<Message> {
         let ask = |draft: &str, anchor: &str| {
             let start = match anchor.trim() {
                 "" => "The next line starts here.".to_owned(),
@@ -104,10 +108,11 @@ impl Around {
             };
             Message::new("user", format!("<draft>\n{draft}\n</draft>\n{start}"))
         };
-        let mut messages = vec![Message::new(
-            "system",
-            SYSTEM.replace("{format}", format.name()),
-        )];
+        let mut system = SYSTEM.replace("{format}", format.name());
+        if !brief.is_empty() {
+            system += &ABOUT.replace("{brief}", brief);
+        }
+        let mut messages = vec![Message::new("system", system)];
         for (draft, anchor, text) in EXAMPLES {
             messages.push(ask(draft, anchor));
             messages.push(Message::new("assistant", text.into()));
@@ -304,6 +309,7 @@ impl Copilot {
         c: &Config,
         s: &Strings,
         b: &DocumentBuffer,
+        brief: Option<&Brief>,
     ) -> Option<Trouble> {
         if self
             .target
@@ -346,6 +352,8 @@ impl Copilot {
                 self.due = None;
                 let client = Client::new(c, &c.ai_model);
                 let strings = s.clone();
+                let brief = brief.map_or("", |brief| brief.about(b.path.as_deref()));
+                let brief = brief.to_owned();
                 let request = Target {
                     source: target.source.clone(),
                     ..*target
@@ -357,7 +365,7 @@ impl Copilot {
                     if let Some(Ok(text)) = filled {
                         return Ok(around.fit(&text).unwrap_or_default());
                     }
-                    let messages = around.messages(request.format);
+                    let messages = around.messages(request.format, &brief);
                     let reply = client.complete(&strings, &messages, true)?;
                     Ok(around.continuation(&reply).unwrap_or_default())
                 }));
@@ -533,7 +541,14 @@ mod tests {
             around.anchor(),
             "dois três quatro cinco seis sete oito nove"
         );
-        let messages = around.messages(Format::Typst);
+        let messages = around.messages(Format::Typst, "Names:\nSoure");
+        assert!(
+            messages[0]
+                .content
+                .ends_with("<document>\nNames:\nSoure\n</document>")
+        );
+        let messages = around.messages(Format::Typst, "");
+        assert!(!messages[0].content.contains("<document>"));
         assert_eq!(messages.len(), 2 + 2 * EXAMPLES.len());
         assert!(messages[0].content.contains("a draft in Typst"));
         let last = &messages[messages.len() - 1].content;

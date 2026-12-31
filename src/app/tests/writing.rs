@@ -151,3 +151,30 @@ fn a_formula_and_a_matrix_open_again_in_every_format() {
     app.open_tool(Tool::Equation, &ctx);
     assert!(app.tools.panel.is_none() && app.notices.is_some());
 }
+
+/// Only who lets the text around the cursor go also sends what the document is about.
+#[test]
+fn the_document_is_told_to_the_ai_only_when_allowed() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("a.md");
+    let text = "# Maré\n\nUm texto.\n";
+    std::fs::write(&path, text).unwrap();
+    for is_allowed in [true, false] {
+        let (ctx, mut app) = bare_app(Config {
+            modules: Modules::default().with(Module::Ai, true),
+            ghost_text_enabled: true,
+            ai_include_active_context: is_allowed,
+            ..plain()
+        });
+        app.buffers[0] = DocumentBuffer::new(Some(path.clone()), BufferKind::Document, text);
+        app.read_project(&ctx);
+        let start = std::time::Instant::now();
+        while app.tools.is_reading() && start.elapsed().as_secs() < 20 {
+            app.poll_names();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(!app.tools.is_reading());
+        let expected = if is_allowed { "Titles:\n- Maré" } else { "" };
+        assert_eq!(app.tools.brief.about(Some(&path)), expected);
+    }
+}

@@ -78,7 +78,7 @@ fn within(parts: Vec<String>, size: usize) -> impl Iterator<Item = String> {
 }
 
 /// The paragraphs of prose and the titles of a stretch of lines.
-fn paragraphs(rope: &Rope, lines: Range<usize>, format: Format) -> Vec<String> {
+pub(super) fn paragraphs(rope: &Rope, lines: Range<usize>, format: Format) -> Vec<String> {
     let mut found = Vec::new();
     let mut part = String::new();
     // The end of the environment that is being left out.

@@ -825,13 +825,20 @@ impl Texterm {
 
     /// Looks for problems and suggestions after an edit.
     fn analyze(&mut self, ctx: &Context) {
+        // Turned off, what was read before does not go either.
+        let brief = self.sends_brief().then_some(&self.tools.brief);
         if !self.inline_ready(ctx) {
             if let Some(copilot) = &mut self.copilot {
                 copilot.dismiss();
             }
         } else if let Some(copilot) = &mut self.copilot
-            && let Some(trouble) =
-                copilot.update(ctx, &self.config, &self.strings, &self.buffers[self.active])
+            && let Some(trouble) = copilot.update(
+                ctx,
+                &self.config,
+                &self.strings,
+                &self.buffers[self.active],
+                brief,
+            )
         {
             if trouble.is_asked {
                 self.notices = Some(trouble.text);

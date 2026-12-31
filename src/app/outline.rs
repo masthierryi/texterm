@@ -31,7 +31,7 @@ impl Texterm {
 
     /// Reads the project again after a pause, if something on the screen needs it.
     pub(super) fn follow_project(&mut self, ctx: &Context) {
-        let is_wanted = self.has_outline() || self.config.has(Module::Linter);
+        let is_wanted = self.has_outline() || self.config.has(Module::Linter) || self.sends_brief();
         if !is_wanted || self.active().kind != BufferKind::Document {
             return;
         }

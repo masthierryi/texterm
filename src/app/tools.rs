@@ -8,7 +8,7 @@ use super::*;
 use crate::{
     bibtex,
     editor::keymap::Tool,
-    integrations::{background, mendeley, references::add_to, zotero},
+    integrations::{background, brief::Brief, mendeley, references::add_to, zotero},
     latex::{has_package, package_position},
     names::Names,
     preview::math::MathCache,
@@ -20,13 +20,18 @@ use crate::{
 };
 use std::{sync::mpsc::Receiver, time::Instant};
 
+/// What a reading of the project finds.
+type Reading = (Names, Vec<bibtex::Entry>, Survey, Brief);
+
 pub(super) struct Tools {
     pub panel: Option<Box<dyn Panel>>,
     pub math: MathCache,
     pub names: Names,
     pub references: Vec<bibtex::Entry>,
     pub survey: Survey,
-    reading: Option<Receiver<(Names, Vec<bibtex::Entry>, Survey)>>,
+    /// What the suggestion of the AI knows about the whole document.
+    pub brief: Brief,
+    reading: Option<Receiver<Reading>>,
     read_at: Option<Instant>,
     /// The open text and the state of the project that the last answer is about.
     pub read_of: Option<(ropey::Rope, u64)>,
@@ -45,6 +50,7 @@ impl Default for Tools {
             names: Default::default(),
             references: vec![],
             survey: Default::default(),
+            brief: Default::default(),
             reading: None,
             read_at: None,
             read_of: None,
@@ -73,6 +79,12 @@ impl Texterm {
         }
     }
 
+    /// Whether the inline suggestion takes what the whole document is about.
+    pub(super) fn sends_brief(&self) -> bool {
+        let c = &self.config;
+        c.has(Module::Ai) && c.ghost_text_enabled && c.ai_include_active_context
+    }
+
     /// Reads in the background the whole project: labels, citations and commands, the
     /// outline and what does not match between files. Text not saved yet counts.
     pub(super) fn read_project(&mut self, ctx: &Context) {
@@ -94,6 +106,7 @@ impl Texterm {
             .build_path()
             .and_then(|main| Some(main.parent()?.to_owned()));
         let entries = self.project.entries.clone();
+        let has_brief = self.sends_brief();
         self.tools.reading = Some(background(ctx, move || {
             let mut names = Names::default();
             let mut references = Vec::new();
@@ -136,7 +149,11 @@ impl Texterm {
                 }
             };
             let survey = main.map(|main| survey(&main, &read)).unwrap_or_default();
-            (names, references, survey)
+            let brief = match has_brief {
+                true => Brief::of(&survey, &read),
+                false => Brief::default(),
+            };
+            (names, references, survey, brief)
         }));
     }
 
@@ -146,9 +163,10 @@ impl Texterm {
             .reading
             .as_ref()
             .and_then(|rx| rx.try_recv().ok());
-        if let Some((names, references, survey)) = done {
+        if let Some((names, references, survey, brief)) = done {
             self.tools.reading = None;
             self.tools.survey = survey;
+            self.tools.brief = brief;
             // The problems panel looks again.
             self.issues_revision = Default::default();
             self.tools.names = names;

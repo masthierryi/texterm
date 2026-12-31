@@ -3,6 +3,7 @@
 //! `background` is the only way of doing something that takes time: a thread, a channel
 //! and a redraw request when the answer arrives.
 pub mod ai;
+pub mod brief;
 pub mod convert;
 pub mod copilot;
 pub mod dictionaries;

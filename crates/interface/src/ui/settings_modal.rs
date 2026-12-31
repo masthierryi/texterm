@@ -604,6 +604,10 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
         toggle(ui, &s.ai_context, &mut c.ai_include_active_context);
         if !c.ai_include_active_context && c.ghost_text_enabled {
             ui.add(egui::Label::new(egui::RichText::new(&s.ai_privacy).weak()).wrap());
+        } else if c.ghost_text_enabled {
+            ui.weak(tr(
+                "Suggestions also send the titles, the first paragraph and the repeated names of the document, up to about 2,000 characters.",
+            ));
         }
         if visible(ui, &s.ai_url) {
             ui.add_space(4.);
