@@ -2,8 +2,7 @@
 # zip with texterm.app for each kind of Mac. "Run workflow" builds them without a tag
 # and leaves them in the page of the run, to try before releasing.
 #
-# The tests are not here: ci.yml runs them for every push, tags included, and a test
-# that fails should be seen there instead of leaving a tag with no packages.
+# The tests of ci.yml run first, and nothing is packaged when one of them fails.
 name: Release
 
 on:
@@ -15,7 +14,11 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    uses: ./.github/workflows/ci.yml
+
   package:
+    needs: tests
     name: ${{ matrix.system }}
     strategy:
       fail-fast: false
@@ -64,7 +67,7 @@ jobs:
   # Linux, the two that are tested, are there.
   publish:
     needs: package
-    if: github.ref_type == 'tag' && !cancelled()
+    if: github.ref_type == 'tag' && !cancelled() && needs.package.result != 'skipped'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -1,7 +1,12 @@
 # What has to be green before a commit goes in.
 name: CI
 
-on: [push, pull_request]
+# Tags are left out of push: release.yml calls this file for them.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
