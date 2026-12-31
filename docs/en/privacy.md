@@ -61,6 +61,9 @@ General > Privacy** (`hide_user`) shows your user name again; the button of the 
 field with a path shows it whole while you edit it, and **Copy path** copies the real one. A suggested
 change is signed with the name of your account only while **Display name** is empty.
 
+On Windows, the first builds of 0.1.0 kept the settings in `%USERPROFILE%\.config\texterm`. Nothing reads that
+folder any more, and it can be deleted.
+
 To erase everything, uninstall, remove these folders and the entries of texterm in the credential
 store.
 

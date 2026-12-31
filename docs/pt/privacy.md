@@ -61,6 +61,9 @@ chave. Um campo com um caminho o mostra inteiro enquanto você o edita, e **Copi
 verdadeiro. Uma sugestão de mudança é assinada com o nome da sua conta só enquanto **Nome exibido**
 está vazio.
 
+No Windows, as primeiras compilações da 0.1.0 guardavam as configurações em `%USERPROFILE%\.config\texterm`. Nada
+mais lê essa pasta, e ela pode ser apagada.
+
 Para apagar tudo, desinstale, remova essas pastas e as entradas do texterm no cofre de credenciais.
 
 ## LGPD e GDPR
