@@ -13,18 +13,35 @@ use egui::{Color32, Context, CursorIcon, Pos2, Rect, pos2, vec2};
 /// The width of a control and the height of the line: a main bar has more space.
 fn size(c: &Config) -> egui::Vec2 {
     let style = super::styles::active(c);
-    if style.has_shell() {
+    let mut size = if style.has_shell() {
         // The bar starts after the border of the window.
         let border = 2. * c.border_width.round();
         let width = style.skin().look().control;
         vec2(width, super::shell::toolbar_height(c) + 2. * border)
     } else {
         vec2(23., 24.)
+    };
+    if kind(c) == "mac" {
+        size.x = 18.;
+    }
+    size
+}
+
+/// `dots`, `mac`, `symbols` or `own`.
+fn kind(c: &Config) -> &str {
+    match c.window_controls_style.as_str() {
+        "auto" => super::styles::active(c).window_controls(),
+        chosen => chosen,
     }
 }
 
+/// The lights of a Mac are close to each other and not to the edge.
+fn inset(c: &Config) -> f32 {
+    if kind(c) == "mac" { 8. } else { 0. }
+}
+
 fn width(c: &Config) -> f32 {
-    4. * size(c).x
+    4. * size(c).x + inset(c)
 }
 
 /// What the controls take from one side of the first row.
@@ -62,11 +79,11 @@ pub fn overlap(ctx: &Context, rect: Rect, c: &Config) -> f32 {
 }
 
 fn zone(rect: Rect, c: &Config) -> Rect {
-    let size = vec2(width(c), size(c).y);
+    let size = size(c) * vec2(4., 1.);
     let right = if is_left(c) {
-        rect.left() + size.x
+        rect.left() + inset(c) + size.x
     } else {
-        rect.right()
+        rect.right() - inset(c)
     };
     Rect::from_min_size(pos2(right - size.x, rect.top()), size)
 }
@@ -179,6 +196,8 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
     if active.is_some() {
         ctx.set_cursor_icon(CursorIcon::PointingHand);
     }
+    // The lights of a Mac show what they do only under the pointer, all together.
+    let near = ctx.animate_bool_with_time(id("controls_near"), active.is_some(), 0.1);
     let p = theme::palette(c);
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, "controls".into()));
     for i in 0..4 {
@@ -199,36 +218,49 @@ pub fn show(ui: &egui::Ui, c: &Config, s: &Strings) {
             paint_pin_backing(&painter, center, p, c.always_on_top_indicator, reveal_t);
         }
         let is_maximized = maximize == "Restore";
-        paint_control(&painter, c, s, i, center, [hover, opacity], is_maximized);
+        paint_control(
+            &painter,
+            c,
+            s,
+            i,
+            center,
+            [hover, opacity, near],
+            is_maximized,
+        );
     }
 }
 
 /// A control as it is in the corner of the window, for the texts that talk about it.
 pub fn example(ui: &mut egui::Ui, c: &Config, s: &Strings, index: usize) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size(vec2(24., 24.), egui::Sense::hover());
-    paint_control(ui.painter(), c, s, index, rect.center(), [0., 1.], false);
+    paint_control(
+        ui.painter(),
+        c,
+        s,
+        index,
+        rect.center(),
+        [0., 1., 1.],
+        false,
+    );
     response
 }
 
 /// Pin, minimize, maximize and close, from 0 to 3. `amounts` is how much the pointer
-/// lights it and how visible it is.
+/// lights it, how visible it is and how visible the symbol of a Mac light is.
 fn paint_control(
     painter: &egui::Painter,
     c: &Config,
     s: &Strings,
     i: usize,
     center: Pos2,
-    amounts: [f32; 2],
+    amounts: [f32; 3],
     is_maximized: bool,
 ) {
     let ctx = painter.ctx();
-    let [hover, opacity] = amounts;
+    let [hover, opacity, near] = amounts;
     let ui_style = super::styles::active(c);
     let p = theme::palette(c);
-    let kind = match c.window_controls_style.as_str() {
-        "auto" => ui_style.window_controls(),
-        chosen => chosen,
-    };
+    let kind = kind(c);
     let (mac, symbols) = (kind == "mac", kind == "symbols");
     let colors = if mac {
         [
@@ -300,7 +332,7 @@ fn paint_control(
     if !symbols {
         painter.circle_filled(
             center,
-            scale * if mac { 7. } else { 4.5 },
+            scale * 4.5,
             colors[i].lerp_to_gamma(p.fg, 0.4 * hover).gamma_multiply(
                 if i == 0 && !c.always_on_top {
                     opacity * 0.55
@@ -328,7 +360,7 @@ fn paint_control(
             },
             hover,
         )
-        .gamma_multiply(opacity);
+        .gamma_multiply(if mac { opacity * near } else { opacity });
         if symbols && i == 0 {
             painter.circle_stroke(
                 center,
@@ -340,7 +372,7 @@ fn paint_control(
                 center,
                 egui::Align2::CENTER_CENTER,
                 label,
-                egui::FontId::monospace(if mac { 12. } else { 15. } * scale),
+                egui::FontId::monospace(if mac { 9. } else { 15. } * scale),
                 color,
             );
         }
