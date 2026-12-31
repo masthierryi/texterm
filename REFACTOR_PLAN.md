@@ -5,7 +5,7 @@ This file is temporary: phase 8 deletes it. Each run continues from the first op
 - [x] 1. Study and design
 - [x] 2. Safety net
 - [x] 3. Separate features from the interface
-- [ ] 4. Loader and first styles
+- [x] 4. Loader and first styles
 - [ ] 5. Import in Settings
 - [ ] 6. Convert the other styles: Orchard, Modern GUI, Doll, Blocks
 - [ ] 7. Migration and removal
@@ -100,11 +100,15 @@ condition too: it chooses the short toolbar and the menu in a line of its own.
 my-style/
   style.toml    format = 1, id, name, version, authors, about, base
   layout.toml   where parts, values and actions go
-  look.toml     measures, fonts, icons, named colors and the pieces (button, tab, row…)
-  paint.toml    window, scene, bars, headers and panes
+  look.toml     measures, fonts, icons, named colors and the frames that egui draws
+  paint.toml    every piece: window, bars, panes, button, tab, row…
   themes.toml   colors, in the format of the themes.toml of today
+  icons/        SVG in a grid of 24, one for each icon that is not a plain line
   assets/       PNG, SVG, fonts and their licenses
 ```
+
+`base` can only be `code` in version 1. An SVG has shapes, groups and gradients, and nothing else: what
+can refer to another part or file is refused.
 
 An ID has up to 48 lower-case letters, digits, `-` and `_`. It is not `tui` nor `code`, and not a name that
 Windows reserves. The package lives in `styles/<id>/`, beside `styles/<id>.toml`, which keeps the options of
@@ -162,8 +166,8 @@ the search of Settings.
 | **Blocks** | Measures, colors | Two-color border, sheet with mirrored tiles, meter, progress, own ink | The binding of a book around aged paper; exact widths where the room narrows |
 
 **Icons.** The six sets are ways of finishing the same 117 lines. `Lines` and `Tinted` stay. The packages
-carry finished files for the other four, so a new icon of Texterm appears in them with the finish of Code
-until the package has it.
+carry finished files for the icons in full color, and say the width and the ends of the others: a new icon
+of Texterm appears in them with the line of the package.
 
 **How Blocks fits.** The room is `paint.toml`: `image` layers over regions of `blocks.png`. The inventory is
 `tools = "bottom"`. Hearts, food and experience are `meter` and `progress` over `errors`, `warnings` and

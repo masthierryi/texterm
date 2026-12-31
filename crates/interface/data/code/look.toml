@@ -1,0 +1,65 @@
+# The measures, with text at 13: they grow with it.
+themes = ["Code Dark", "Code Light"]
+opens = "dark"
+font = "Tela"
+
+[measures]
+radius = 6
+button_radius = 3
+gap = 4
+bar = 34
+side = 38
+tool = 30
+button = 25
+title = 20
+row = 21
+nav = 22
+tab = 28
+status = 23
+window_button = 46
+menu_gap = 1
+card = 8
+number = 3
+tool_icon = 0.72
+switch = [16, 16]
+switch_knob = [0, 0]
+slider_knob = [10, 10]
+slider_gap = 7
+
+[options]
+switch_first = true
+switch_jumps = false
+upper_titles = false
+
+# Names for the colors of `paint.toml`. The others are the ones of the theme.
+[colors]
+hover = { color = "fg", alpha = 0.07 }
+press = { color = "fg", alpha = 0.12 }
+groove = { color = "panel", mix = "frame", by = 0.5 }
+
+[icons]
+name = "tinted"
+line = 1.75
+ends = "round"
+tinted_files = true
+
+[icon_colors]
+play = "success"
+stop = "error"
+
+[frames]
+button_padding = [7, 2]
+menu_margin = 3
+modal = "bg"
+modal_margin = 12
+window_line = "strong"
+window_line_width = 1
+field = "raised"
+field_line = "strong"
+field_line_width = 0
+focus_line = "hot"
+focus_line_width = 1
+finder_field = "raised"
+finder_radius = 3
+finder_line = "hot"
+finder_line_width = 1

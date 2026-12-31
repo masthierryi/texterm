@@ -150,6 +150,15 @@ macro_rules! palette {
             $(pub $extra: C,)*
         }
 
+        /// The color of a name, for who chooses it while the program runs.
+        pub fn role(name: &str) -> Option<fn(&Palette) -> C> {
+            Some(match name {
+                $(stringify!($name) => |p| p.$name,)*
+                $(stringify!($extra) => |p| p.$extra,)*
+                _ => return None,
+            })
+        }
+
         #[derive(Serialize, Deserialize)]
         struct Entry {
             name: String,
@@ -249,6 +258,8 @@ fn mix(colors: [u32; 6]) -> Palette {
 }
 
 static LOADED: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
+/// The themes of the installed packages of styles, after all the others.
+static OF_PACKAGES: RwLock<Vec<(String, Palette)>> = RwLock::new(Vec::new());
 /// Whether the system asks for light windows.
 static SYSTEM_IS_LIGHT: AtomicBool = AtomicBool::new(false);
 
@@ -314,6 +325,10 @@ fn color(value: &str) -> io::Result<C> {
 pub struct Catalog(Vec<(String, Palette)>);
 
 impl Catalog {
+    pub fn themes(self) -> Vec<(String, Palette)> {
+        self.0
+    }
+
     pub fn parse(text: &str) -> io::Result<Self> {
         let file: File = toml::from_str(text).map_err(io::Error::other)?;
         let mut themes: Vec<(String, Palette)> = Vec::new();
@@ -352,6 +367,11 @@ pub fn reload() -> io::Result<String> {
     Ok(text)
 }
 
+/// Lists the themes of the installed packages, in place of the ones listed before.
+pub fn set_packages(themes: Vec<(String, Palette)>) {
+    *OF_PACKAGES.write().unwrap() = themes;
+}
+
 /// All the themes, the dark ones first, by name.
 pub fn all() -> Vec<(String, Palette)> {
     let mut all = LOADED.read().unwrap().clone();
@@ -361,6 +381,11 @@ pub fn all() -> Vec<(String, Palette)> {
             .map(|(i, n)| (n.to_string(), self::builtin(i)))
             .collect();
         all.extend(zed::shipped());
+    }
+    for (name, palette) in OF_PACKAGES.read().unwrap().iter() {
+        if !all.iter().any(|(known, _)| known == name) {
+            all.push((name.clone(), *palette));
+        }
     }
     all.sort_by_key(|(name, p)| (!p.is_dark(), name.to_lowercase()));
     all
@@ -417,6 +442,11 @@ pub fn find(name: &str) -> Option<Palette> {
         .or_else(|| {
             let mut shipped = zed::shipped().into_iter();
             shipped.find(|(n, _)| n == name).map(|(_, p)| p)
+        })
+        .or_else(|| {
+            let packages = OF_PACKAGES.read().unwrap();
+            let theme = packages.iter().find(|(n, _)| n == name);
+            theme.map(|(_, p)| *p)
         })
 }
 

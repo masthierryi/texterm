@@ -11,6 +11,7 @@ use ui::styles::{PaneFrame, graphic::Brush};
 /// What the panels of a frame share while they are laid out.
 pub(super) struct Panes {
     skin: &'static dyn ui::styles::Skin,
+    palette: crate::theme::Palette,
     /// How the graphical style frames each panel.
     frame: Option<PaneFrame>,
     shadow: Option<egui::Shadow>,
@@ -31,6 +32,7 @@ impl Panes {
         let frame = style.pane_frame(config, palette);
         Self {
             skin: style.skin(),
+            palette,
             frame,
             shadow: style
                 .skin()
@@ -148,10 +150,14 @@ impl Panes {
             if is_viewer {
                 (corners.sw, corners.se) = (0, 0);
             }
-            shapes.push(
-                self.skin
-                    .pane_fill(ctx, rect, corners, fill, is_tool && self.decorations),
-            );
+            shapes.push(self.skin.pane_fill(
+                ctx,
+                self.palette,
+                rect,
+                corners,
+                fill,
+                is_tool && self.decorations,
+            ));
         }
         shapes
     }

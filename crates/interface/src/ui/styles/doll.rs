@@ -33,6 +33,7 @@ static LOOK: Look = Look {
     tab: 44.,
     controls: "own",
     place: FLOATING,
+    is_decorated: true,
     ..MODERN_LOOK
 };
 

@@ -3,7 +3,7 @@
 //! The idea: they share the layout and the measures, and differ in a `Skin`, which says
 //! how each piece is made. The functions of the trait already draw Modern; another style
 //! is a file that replaces the ones where it has something to say: `orchard`, `studio`,
-//! `blocks`, `doll` and `code`. `Look` is what is data and not drawing: font, measures,
+//! `blocks` and `doll`; or a package, which is only data (`package.rs`), as Code is. `Look` is what is data and not drawing: font, measures,
 //! themes and icons. Blocks and Code also arrange the window in another way, which is in
 //! `app/shell`.
 //!
@@ -29,6 +29,7 @@ use egui::{
 };
 use toml::Value;
 
+#[derive(Clone, Copy)]
 pub struct Look {
     pub id: &'static str,
     pub name: &'static str,
@@ -65,9 +66,12 @@ pub struct Look {
     pub place: Places,
     pub settings: Settings,
     pub detail: Detail,
+    /// It has something to draw behind the panes, which the person may turn off.
+    pub is_decorated: bool,
 }
 
 /// Where the parts of the program are around the panes.
+#[derive(Clone, Copy)]
 pub struct Places {
     /// The tools in a row at the bottom, with the state of the document around them, instead
     /// of at the left.
@@ -293,6 +297,7 @@ pub const MODERN_LOOK: Look = Look {
         pdf: 0.5,
         has_binding: false,
     },
+    is_decorated: false,
 };
 
 /// The places of Modern: the menu, the project and, at the right, everything else.
@@ -357,21 +362,16 @@ pub const FLOATING: Places = Places {
     ..PLACES
 };
 
-pub static SKINS: [&dyn Skin; 6] = [
-    &Modern,
-    &super::orchard::Orchard,
-    &super::studio::Studio,
-    &super::blocks::Blocks,
-    &super::doll::Doll,
-    &super::code::Code,
-];
-
-pub fn look(id: &str) -> Option<&'static Look> {
-    SKINS
-        .iter()
-        .map(|skin| skin.look())
-        .find(|look| look.id == id)
-}
+pub static SKINS: std::sync::LazyLock<[&'static dyn Skin; 6]> = std::sync::LazyLock::new(|| {
+    [
+        &Modern,
+        &super::orchard::Orchard,
+        &super::studio::Studio,
+        &super::blocks::Blocks,
+        &super::doll::Doll,
+        super::package::Package::code(),
+    ]
+});
 
 /// Where to paint and with which colours.
 #[derive(Clone, Copy)]
@@ -466,6 +466,7 @@ pub trait Skin: Sync {
     fn pane_fill(
         &self,
         _: &egui::Context,
+        _: Palette,
         rect: Rect,
         corners: egui::CornerRadius,
         fill: Color32,
@@ -793,9 +794,9 @@ impl UiStyle for Graphic {
         self.0
     }
     fn schema(&self) -> &'static [StyleParamSpec] {
-        match self.0.look().id {
-            "studio" | "orchard" | "blocks" | "doll" => MODERN_SCHEMA,
-            _ => &MODERN_SCHEMA[1..],
+        match self.0.look().is_decorated {
+            true => MODERN_SCHEMA,
+            false => &MODERN_SCHEMA[1..],
         }
     }
     fn defaults(&self) -> toml::Table {

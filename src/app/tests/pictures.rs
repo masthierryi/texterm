@@ -62,6 +62,11 @@ fn picture(
         .with_size(size)
         .with_pixels_per_point(scale)
         .with_render_every_step(false)
+        // The usual filter of the tests does not repeat a texture, and no pattern is seen.
+        .with_render_options(eframe::egui_wgpu::RendererOptions {
+            predictable_texture_filtering: false,
+            ..eframe::egui_wgpu::RendererOptions::PREDICTABLE
+        })
         .wgpu()
         .build_eframe(move |context| {
             let mut app = Texterm::new(context, config, Strings::default(), None, false);
@@ -152,6 +157,17 @@ fn pictures_of_a_style() {
     let Ok(style) = std::env::var(STYLE) else {
         return;
     };
+    // A style that is a package is seen as who imports it sees it.
+    let package = Path::new("styles").join(&style);
+    if package.is_dir() {
+        let files = ui::styles::package::files::read_folder(&package).unwrap();
+        let place = ui::styles::dir().join(&style);
+        ui::styles::package::files::write_folder(&place, &files).unwrap();
+        ui::styles::refresh();
+        let installed = ui::styles::named(&style);
+        let warnings = &installed.package().expect("the package").warnings;
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path().join("Tese ção");
     fs::create_dir_all(root.join("capítulos")).unwrap();

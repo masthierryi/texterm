@@ -298,6 +298,7 @@ impl Texterm {
             // from the settings.
             ui::styles::load(&mut config, true);
         }
+        let notices = notices.or_else(|| ui::styles::problem(&config));
         ui::styles::backdrop::attach(context, &config);
         let recipe_watch = FileWatch::file(&crate::recipes::recipes_path(), ctx.clone());
         let notices = notices.or_else(|| {

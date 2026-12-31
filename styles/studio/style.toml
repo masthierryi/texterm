@@ -1,0 +1,7 @@
+format = 1
+id = "studio"
+name = "Studio"
+version = "1.0"
+authors = ["Texterm"]
+about = "A drawing office: grid, ruler, crop marks and straight edges"
+base = "code"

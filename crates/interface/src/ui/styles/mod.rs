@@ -23,15 +23,16 @@ use std::{
 
 pub mod backdrop;
 mod blocks;
-mod code;
 mod doll;
 pub mod graphic;
 pub mod materials;
 mod orchard;
+pub mod package;
 mod studio;
 pub mod tui;
 
-pub use graphic::{Graphic, Menu, SKINS, Skin, look};
+pub use graphic::{Graphic, Look, Menu, SKINS, Skin};
+use package::Package;
 pub use tui::Tui;
 
 pub const TUI: &str = "tui";
@@ -473,11 +474,13 @@ pub fn unbracket(text: &str) -> &str {
 /// user, its icons and textures.
 pub struct Style {
     id: String,
-    /// The built-in style that paints, or `skinned`.
+    /// The style that paints, or `skinned`.
     base: &'static str,
     painter: &'static dyn UiStyle,
     icons: Option<PathBuf>,
     assets: Option<PathBuf>,
+    /// Of an installed package, which has it, or why it cannot be used and Code is seen.
+    package: Option<Result<&'static Package, String>>,
 }
 
 impl std::ops::Deref for Style {
@@ -490,6 +493,14 @@ impl std::ops::Deref for Style {
 impl Style {
     pub fn id(&self) -> &str {
         &self.id
+    }
+    pub fn package(&self) -> Option<&'static Package> {
+        self.package.as_ref()?.as_ref().ok().copied()
+    }
+    /// Why its package cannot be used.
+    pub fn problem(&self) -> Option<&str> {
+        let problem = self.package.as_ref()?.as_ref().err();
+        problem.map(String::as_str)
     }
     /// Paints the button with `button.png` when the style brings one.
     #[allow(clippy::too_many_arguments)]
@@ -571,12 +582,21 @@ pub fn set_menu_mode(c: &mut Config, mode: &str) {
     }
 }
 
-/// The painter of a name; unknown ones get the usual graphical one.
+/// The painter of a built-in style.
 fn painter(id: &str) -> (&'static str, &'static dyn UiStyle) {
     let all = painters();
     *all.iter()
         .find(|(known, _)| *known == id)
         .unwrap_or(&all[1])
+}
+
+/// The table of a style of the program or of a package.
+pub fn look(id: &str) -> Option<&'static Look> {
+    let find = |all: &[Arc<Style>]| {
+        let style = all.iter().find(|style| style.id == id && style.base == id);
+        style.filter(|style| !style.is_terminal()).cloned()
+    };
+    Some(with_all(find)?.skin().look())
 }
 
 fn builtin() -> Vec<Arc<Style>> {
@@ -587,6 +607,7 @@ fn builtin() -> Vec<Arc<Style>> {
             painter,
             icons: None,
             assets: None,
+            package: None,
         })
     };
     painters().iter().map(make).collect()
@@ -635,8 +656,52 @@ fn read_file(root: &Path, id: &str) -> Option<StyleFile> {
     toml::from_str(&fs::read_to_string(root.join(format!("{id}.toml"))).ok()?).ok()
 }
 
+/// The packages of the folder of the styles: each has a folder with its own name.
+fn packages(root: &Path) -> Vec<Arc<Style>> {
+    let entries = fs::read_dir(root).into_iter().flatten().flatten();
+    let mut packages: Vec<_> = entries
+        .filter_map(|entry| {
+            let id = entry.file_name().into_string().ok()?;
+            let folder = entry.path();
+            if !package::is_valid_id(&id) || !folder.join("style.toml").is_file() {
+                return None;
+            }
+            let package = Package::open(&folder).and_then(|package| {
+                let is_own = package.look().id == id;
+                is_own
+                    .then(|| &*Box::leak(Box::new(package)))
+                    .ok_or_else(|| tr("The folder of a style has the name of the style").to_owned())
+            });
+            let style = match &package {
+                Ok(package) => (
+                    package.look().id,
+                    &*Box::leak(Box::new(Graphic(*package))) as &dyn UiStyle,
+                ),
+                Err(_) => painter(package::CODE),
+            };
+            Some(Arc::new(Style {
+                id,
+                base: style.0,
+                painter: style.1,
+                icons: None,
+                assets: None,
+                package: Some(package),
+            }))
+        })
+        .collect();
+    packages.sort_by(|a, b| a.id.cmp(&b.id));
+    packages
+}
+
 fn scan(root: &Path) -> Vec<Arc<Style>> {
     let mut styles = builtin();
+    // A package takes the place of a style of the program with its name.
+    for package in packages(root) {
+        match styles.iter_mut().find(|style| style.id == package.id) {
+            Some(style) => *style = package,
+            None => styles.push(package),
+        }
+    }
     let Ok(entries) = fs::read_dir(root) else {
         return styles;
     };
@@ -648,12 +713,17 @@ fn scan(root: &Path) -> Vec<Arc<Style>> {
                 return None;
             }
             let name = path.file_stem()?.to_str()?.to_owned();
-            if !valid_name(&name) {
+            // Beside a package, the file has the options the person chose for it.
+            if !valid_name(&name) || styles.iter().any(|style| style.id == name) {
                 return None;
             }
             let file = read_file(root, &name)?;
             let base = file.base_style.as_deref();
-            let (known, painter) = painter(base.unwrap_or(MODERN));
+            let own = styles.iter().find(|style| Some(style.id()) == base);
+            let (known, painter) = match own {
+                Some(style) => (style.base, style.painter),
+                None => painter(MODERN),
+            };
             Some(Arc::new(Style {
                 id: name,
                 base: if base == Some(SKINNED) {
@@ -664,6 +734,7 @@ fn scan(root: &Path) -> Vec<Arc<Style>> {
                 painter,
                 icons: resolve(root, &file.icons_dir),
                 assets: resolve(root, &file.assets_dir),
+                package: None,
             }))
         })
         .collect();
@@ -675,7 +746,44 @@ fn scan(root: &Path) -> Vec<Arc<Style>> {
 /// Reads the styles of the person from the disk. Call it at the start and after saving
 /// one, never on each frame.
 pub fn refresh() {
-    *STYLES.write().unwrap() = scan(&dir());
+    let styles = scan(&dir());
+    let packages = || styles.iter().filter_map(|style| style.package());
+    let themes = packages().flat_map(|package| package.themes.iter().cloned());
+    crate::theme::set_packages(themes.collect());
+    let fonts = packages().flat_map(|package| package.fonts.iter());
+    crate::ui::fonts::set_packages(
+        fonts
+            .map(|(name, bytes)| (name.as_str(), &**bytes))
+            .collect(),
+    );
+    *STYLES.write().unwrap() = styles;
+}
+
+/// Why the chosen style is seen as Code, for a message to the person.
+pub fn problem(c: &Config) -> Option<String> {
+    let style = active(c);
+    let text = crate::i18n::message(
+        tr("The style {name} cannot be used, and Code is in its place: {why}"),
+        "name",
+        style.id(),
+    );
+    Some(crate::i18n::message(&text, "why", style.problem()?))
+}
+
+/// The set of icons that a package calls `name`.
+pub fn icon_set(name: &str) -> Option<crate::ui::icons::Set> {
+    use crate::ui::icons::Set;
+    with_all(|all| {
+        let sets = all
+            .iter()
+            .filter_map(|style| match style.package()?.look().icons {
+                Set::Own(pack) => Some(pack),
+                _ => None,
+            });
+        sets.into_iter()
+            .find(|pack| pack.name == name)
+            .map(Set::Own)
+    })
 }
 
 /// The built-in ones and, if `refresh` already ran, the ones of the user.
@@ -890,6 +998,10 @@ fn commit_in(root: &Path, c: &mut Config) -> io::Result<()> {
     let mut pending = std::mem::take(&mut c.style_drafts);
     pending.insert(active_id, params(c));
     for (id, options) in pending {
+        // What is on now is of Code, and not of the style that could not be used.
+        if named(&id).problem().is_some() {
+            continue;
+        }
         let mut file = read_file(root, &id).unwrap_or_default();
         if file.params == options && root.join(format!("{id}.toml")).exists() {
             continue;
@@ -1029,9 +1141,28 @@ pub fn icon(ctx: &egui::Context, c: &Config, name: &str, size: f32) -> Option<eg
     texture
 }
 
+/// Reads a drawing that may be of a stranger: what it asks from the disk is not there.
+fn drawing(svg: &[u8]) -> Option<resvg::usvg::Tree> {
+    use resvg::usvg;
+    let options = usvg::Options {
+        image_href_resolver: usvg::ImageHrefResolver {
+            resolve_string: Box::new(|_, _| None),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    usvg::Tree::from_data(svg, &options).ok()
+}
+
+/// The larger side of a drawing, in its own points.
+pub(super) fn svg_side(svg: &str) -> Option<f32> {
+    let size = drawing(svg.as_bytes())?.size();
+    Some(size.width().max(size.height()))
+}
+
 pub(super) fn rasterize(svg: &[u8], px: u32) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let tree = usvg::Tree::from_data(svg, &usvg::Options::default()).ok()?;
+    use resvg::tiny_skia;
+    let tree = drawing(svg)?;
     let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let size = tree.size();
     let scale = px as f32 / size.width().max(size.height()).max(1.);
@@ -1160,6 +1291,35 @@ mod tests {
         assert_eq!(parts[8].1.max, egui::pos2(1., 1.));
     }
 
+    #[test]
+    fn a_package_is_installed_by_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = root.path().join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        };
+        write("mine/style.toml", "format = 1\nid = \"mine\"");
+        write("mine/look.toml", "[measures]\nbar = 60");
+        // The options of a package are beside it, and are not one more style.
+        write("mine.toml", "corner_radius = 2");
+        write("child.toml", "base_style = \"mine\"");
+        write("old/style.toml", "format = 99\nid = \"old\"");
+        write("other/style.toml", "format = 1\nid = \"another\"");
+        write("empty/readme.txt", "");
+        let styles = scan(root.path());
+        let find = |id: &str| styles.iter().find(|style| style.id == id).unwrap();
+        let count = styles.iter().filter(|style| style.id == "mine").count();
+        assert_eq!((count, find("mine").skin().look().bar), (1, 60.));
+        assert_eq!(find("child").skin().look().bar, 60.);
+        // A broken one stays in the list, looks like Code and says why.
+        for id in ["old", "other"] {
+            assert!(find(id).problem().is_some(), "{id}");
+            assert_eq!(find(id).skin().look().id, "code");
+        }
+        assert!(styles.iter().all(|style| style.id != "empty"));
+    }
+
     /// Doll opens all pink; what the person changes in it is there when they come back,
     /// and nothing of it goes to the other styles.
     #[test]
@@ -1211,7 +1371,7 @@ mod tests {
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(egui::pos2(3.5, 7.), egui::vec2(240., 41.));
         for (name, p) in crate::theme::all() {
-            for skin in SKINS {
+            for skin in *SKINS {
                 let look = skin.look();
                 for theme in look.themes {
                     assert!(crate::theme::find(theme).is_some(), "{theme}");
@@ -1225,7 +1385,7 @@ mod tests {
                         skin.bar(b, rect, bar);
                     }
                     skin.head(b, rect);
-                    painter.add(skin.pane_fill(&ctx, rect, 8.into(), p.panel, true));
+                    painter.add(skin.pane_fill(&ctx, p, rect, 8.into(), p.panel, true));
                     skin.pane(b, rect, 8.);
                     skin.track(b, rect);
                     skin.knob(b, rect);

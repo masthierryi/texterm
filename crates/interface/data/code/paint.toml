@@ -1,0 +1,110 @@
+# What fills each piece, from the bottom to the top. `base` is always there, and over it the
+# layers of the state: `rest`, `hover` or `on`.
+
+[window]
+rest = [{ fill = "given" }]
+[window_shadow]
+rest = [{ shadow = { color = "black", alpha = 0.373 }, offset = [0, 6], blur = 20 }]
+[menu_shadow]
+rest = [{ shadow = { color = "black", alpha = 0.392 }, offset = [0, 6], blur = 12 }]
+
+[top_bar]
+rest = [{ border = "border", sides = ["bottom"] }]
+[left_bar]
+rest = [{ fill = "groove" }, { border = "border", sides = ["right"] }]
+[status_bar]
+ink = { on = "accent" }
+rest = [{ fill = { color = "accent", solid = true } }]
+[modal_head]
+rest = [{ fill = "frame" }]
+[panel]
+rest = [{ fill = "given" }]
+[paper]
+rest = [{ fill = "given" }]
+[pdf_bar]
+rest = [{ fill = "given" }]
+
+[button]
+ink = "fg"
+rest = [{ fill = "raised" }]
+hover = [{ fill = "strong" }]
+on = [{ fill = "selection" }]
+[primary]
+ink = { on = "accent" }
+rest = [{ fill = "accent" }]
+hover = [{ fill = { color = "accent", mix = "hot", by = 0.6 } }]
+[tool]
+ink = "soft"
+hover_ink = "fg"
+on_ink = "fg"
+rest = []
+hover = [{ fill = "hover", radius = 6 }]
+on = [{ fill = "press", radius = 6 }]
+[side_tool]
+rest = []
+hover = [{ fill = "hover", radius = 6 }]
+on = [{ fill = "press", radius = 6 }]
+[name]
+rest = []
+hover = [{ fill = "hover", radius = 6 }]
+on = [{ fill = "press", radius = 6 }]
+[nav]
+ink = "fg"
+rest = []
+hover = [{ fill = "hover", radius = 2 }]
+on = [{ fill = "press", radius = 2 }]
+
+[field]
+ink = "muted"
+base = [{ fill = "bg", radius = 6 }]
+rest = [{ border = "border", radius = 6 }]
+hover = [{ border = "muted", radius = 6 }]
+[track]
+ink = "soft"
+hover_ink = "fg"
+on_ink = "fg"
+rest = [{ fill = { dark = "bg", light = "raised" }, radius = 6 }]
+[knob]
+rest = [{ fill = { dark = "raised", light = "bg" }, inset = 2, radius = 5 }]
+[switch]
+rest = [{ fill = "raised", radius = 2 }, { border = "muted", radius = 2 }]
+on = [{ icon = "check", points = 14, tint = "fg" }]
+[slider]
+rest = [{ fill = "strong", size = ["full", 2] }]
+[slider_full]
+rest = [{ fill = "hot", size = ["full", 2] }]
+[slider_knob]
+rest = [{ border = "fg", width = 1.6, radius = 5 }]
+hover = [{ border = "hot", width = 1.6, radius = 5 }]
+
+[row]
+ink = "fg"
+rest = []
+hover = [{ fill = "selection" }]
+[tree_row]
+rest = [{ fill = "press", inset = [6, 0], radius = 3 }]
+[finder_row]
+rest = [{ fill = "selection", radius = 2 }]
+[divider]
+rest = [{ fill = "border", size = ["full", 1] }]
+[dropdown]
+rest = []
+hover = [{ border = "hot", radius = 3 }]
+
+[tabs]
+rest = [{ fill = "groove" }]
+[tab]
+rest = []
+hover = [{ fill = "hover", inset = 2, radius = 4 }]
+on = [{ fill = "bg", flare = true }]
+
+[window_button]
+ink = "soft"
+hover_ink = "fg"
+rest = []
+hover = [{ fill = "hover" }]
+[close_button]
+ink = "soft"
+hover_ink = { on = "error" }
+rest = []
+hover = [{ fill = "error" }]

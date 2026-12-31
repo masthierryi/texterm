@@ -1,0 +1,55 @@
+themes = ["Studio Dark", "Studio Light"]
+
+[measures]
+radius = 0
+button_radius = 4
+gap = 8
+bar = 50
+side = 52
+tool = 36
+button = 32
+title = 28
+row = 28
+nav = 34
+tab = 34
+status = 28
+window_button = 32
+menu_gap = 0
+tool_icon = 0
+switch = [32, 16]
+switch_knob = [10, 10]
+
+[options]
+switch_first = false
+upper_titles = true
+
+[colors]
+veil = { color = "accent", alpha = 0.12 }
+light = { color = "accent", alpha = 0.24 }
+ruler = { color = "accent", alpha = 0.75 }
+
+# The lines have square ends, and the accent color is printed a little off them.
+[icons]
+name = "drafting"
+line = 1.6
+ends = "square"
+tinted_files = false
+print = [1.5, 1.5]
+print_alpha = 0.75
+
+[icon_colors]
+
+[frames]
+button_padding = [10, 4]
+menu_margin = 6
+modal = "panel"
+modal_margin = 20
+window_line = "accent"
+field = "bg"
+field_line_width = 1
+focus_line_width = 2
+pane_line = "border"
+pane_line_width = 1
+finder_field = "none"
+finder_radius = 0
+finder_line_width = 0

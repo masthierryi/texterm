@@ -30,7 +30,7 @@ const INK: C = C::from_gray(27);
 
 pub struct Blocks;
 
-pub(super) static LOOK: Look = Look {
+static LOOK: Look = Look {
     id: "blocks",
     name: "Blocks",
     about: "A world of cubes: oak, stone, an inventory and a health bar",
@@ -101,6 +101,7 @@ pub(super) static LOOK: Look = Look {
         has_binding: true,
         ..MODERN_LOOK.detail
     },
+    is_decorated: true,
     ..MODERN_LOOK
 };
 
@@ -168,8 +169,9 @@ fn settings_visuals(v: &mut egui::Visuals) {
 #[test]
 fn rendering_translucent_tool_panes_keep_the_wall() {
     let ctx = Context::default();
+    let p = crate::theme::find("Blocks Night").unwrap();
     let rect = Rect::from_min_size(egui::Pos2::ZERO, vec2(240., 400.));
-    let wall = Blocks.pane_fill(&ctx, rect, 0.into(), C::from_black_alpha(96), true);
+    let wall = Blocks.pane_fill(&ctx, p, rect, 0.into(), C::from_black_alpha(96), true);
     let Shape::Vec(layers) = wall else {
         panic!("missing wall")
     };
@@ -329,7 +331,14 @@ impl Skin for Blocks {
     }
     fn scene(&self, b: Brush, rect: Rect) {
         let (wall, ground) = rect.split_top_bottom_at_y(rect.bottom() - 70.);
-        let shape = self.pane_fill(b.painter.ctx(), wall, 0.into(), b.p.panel.to_opaque(), true);
+        let shape = self.pane_fill(
+            b.painter.ctx(),
+            b.p,
+            wall,
+            0.into(),
+            b.p.panel.to_opaque(),
+            true,
+        );
         b.painter.add(shape);
         let beams = wall.with_max_y(wall.top() + 44.);
         self.bar(b, beams, Bar::Top);
@@ -357,6 +366,7 @@ impl Skin for Blocks {
     fn pane_fill(
         &self,
         ctx: &Context,
+        _: Palette,
         rect: Rect,
         corners: egui::CornerRadius,
         fill: C,

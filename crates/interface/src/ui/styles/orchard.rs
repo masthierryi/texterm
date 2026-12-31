@@ -30,6 +30,7 @@ static LOOK: Look = Look {
     controls: "mac",
     controls_side: "left",
     place: FLOATING,
+    is_decorated: true,
     ..MODERN_LOOK
 };
 

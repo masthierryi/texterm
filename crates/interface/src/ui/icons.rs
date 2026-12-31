@@ -7,7 +7,8 @@
 //! drawing out of register, a sticker, or an object of 10 by 10 pixels (`objects.txt`).
 //!
 //! In: a name, a place and a colour. Out: an image, made once per size by resvg.
-use egui::{Color32, ColorImage, Context, Painter, Rect, TextureOptions, Vec2, pos2, vec2};
+use egui::{Color32, ColorImage, Context, Painter, Rect, Shape, TextureOptions, Vec2, pos2};
+use std::collections::BTreeMap;
 
 const LINES: &str = include_str!("../../data/icons/line.txt");
 const MARKS: &str = include_str!("../../data/icons/marks.txt");
@@ -31,6 +32,47 @@ pub enum Set {
     Pixels,
     /// Thick round lines with a white border, as cut stickers.
     Stickers,
+    /// The ones of a package.
+    Own(&'static Pack),
+}
+
+/// How a package finishes the icons, and the drawings it brings.
+#[derive(Debug, Default)]
+pub struct Pack {
+    /// Tells the sets of all the packages apart.
+    pub id: u64,
+    /// The name of the set in `icon_style`.
+    pub name: String,
+    /// The line of the drawings that the package does not have.
+    pub width: f32,
+    pub is_square: bool,
+    /// The colour of each kind of file in the tree.
+    pub is_tinted: bool,
+    /// The bars have the plain lines.
+    pub is_plain_in_bars: bool,
+    /// The accent colour under the icons of files and tools, this far from the line.
+    pub print: Option<([f32; 2], f32)>,
+    /// The smallest an icon is, for drawings that lose their shape.
+    pub least: f32,
+    /// An SVG in the grid of 24 by the name of the icon. The one that uses `currentColor`
+    /// takes the ink of its place.
+    pub drawings: BTreeMap<String, Vec<u8>>,
+}
+
+impl PartialEq for Pack {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+impl Eq for Pack {}
+impl std::hash::Hash for Pack {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.id.hash(state);
+    }
+}
+
+pub fn is_known(name: &str) -> bool {
+    lines().any(|(known, ..)| known == name)
 }
 
 /// The names of the sets in `icon_style`.
@@ -251,6 +293,10 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
         return Some(drawn);
     }
     let render = |svg: &str, side: f32| super::styles::rasterize(svg.as_bytes(), px(side));
+    let own = match set {
+        Set::Own(pack) if !is_plain => pack.drawings.get(name),
+        _ => None,
+    };
     let full = if is_plain { None } else { painted(set, name) };
     let object = (set == Set::Pixels).then(|| object(name)).flatten();
     let options = if object.is_some() {
@@ -258,7 +304,20 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
     } else {
         TextureOptions::LINEAR
     };
-    let (image, side, is_tinted) = if let Some(image) = object {
+    let (image, side, is_tinted) = if let Some(svg) = own {
+        let svg = std::str::from_utf8(svg).ok()?;
+        let least = if let Set::Own(pack) = set {
+            pack.least
+        } else {
+            0.
+        };
+        let is_tinted = svg.contains("currentColor");
+        let svg = svg.replace("currentColor", "#fff");
+        // A drawing larger than the grid is larger than the others.
+        let side = (size * super::styles::svg_side(&svg)? / 24.).round();
+        let side = side.max(least);
+        (render(&svg, side)?, side, is_tinted)
+    } else if let Some(image) = object {
         // Two points to a pixel in the lists and in the bars.
         (image, size.max(20.), false)
     } else if let Some((svg, larger)) = full {
@@ -269,6 +328,8 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
             Set::Drafting => (1.6, "square"),
             Set::Stickers => (2.5, "round"),
             Set::Tiles => (1.9, "round"),
+            Set::Own(pack) if pack.is_square => (pack.width, "square"),
+            Set::Own(pack) => (pack.width, "round"),
             _ => (1.75, "round"),
         };
         let own = (set == Set::Stickers && name == "check").then(|| {
@@ -298,14 +359,22 @@ pub fn paint(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color3
 
 /// The same with no colours of its own: for the bars, where a tile would shout.
 pub fn paint_plain(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32) {
-    // Only the tiles are too loud for a bar.
     let set = current(painter.ctx()).0;
-    draw(painter, rect, set, name, size, color, set == Set::Tiles);
+    let is_loud = match set {
+        Set::Own(pack) => pack.is_plain_in_bars,
+        _ => set == Set::Tiles,
+    };
+    draw(painter, rect, set, name, size, color, is_loud);
 }
 
 /// The line drawing, in any set: for the mark of a button with a name.
 pub fn paint_line(painter: &Painter, rect: Rect, name: &str, size: f32, color: Color32) {
     draw(painter, rect, Set::Lines, name, size, color, false);
+}
+
+/// The same as `paint`, for who joins it with other shapes.
+pub fn shapes(ctx: &Context, rect: Rect, name: &str, size: f32, color: Color32) -> Vec<Shape> {
+    images(ctx, rect, current(ctx).0, name, size, color, false)
 }
 
 fn draw(
@@ -317,10 +386,29 @@ fn draw(
     color: Color32,
     is_plain: bool,
 ) {
-    let ctx = painter.ctx();
+    painter.extend(images(
+        painter.ctx(),
+        rect,
+        set,
+        name,
+        size,
+        color,
+        is_plain,
+    ));
+}
+
+fn images(
+    ctx: &Context,
+    rect: Rect,
+    set: Set,
+    name: &str,
+    size: f32,
+    color: Color32,
+    is_plain: bool,
+) -> Vec<Shape> {
     let Some(drawn) = drawn(ctx, set, name, size, is_plain) else {
         debug_assert!(false, "no icon called {name}");
-        return;
+        return vec![];
     };
     // Whole pixels keep thin lines sharp.
     let scale = ctx.pixels_per_point();
@@ -330,18 +418,24 @@ fn draw(
     let place = Rect::from_min_size(corner, Vec2::splat(drawn.side));
     let whole = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
     let image = |offset: Vec2, tint: Color32| {
-        painter.image(drawn.texture.id(), place.translate(offset), whole, tint);
+        Shape::image(drawn.texture.id(), place.translate(offset), whole, tint)
     };
     if !drawn.is_tinted {
         let strength = f32::from(color.a()) / 255.;
-        image(Vec2::ZERO, Color32::WHITE.gamma_multiply(strength));
-        return;
+        return vec![image(Vec2::ZERO, Color32::WHITE.gamma_multiply(strength))];
     }
-    if set == Set::Drafting && mark(name).is_some() {
-        let Current(_, accent) = current(ctx);
-        image(vec2(1.5, 1.5), accent.gamma_multiply(0.75));
-    }
-    image(Vec2::ZERO, color);
+    let print = match set {
+        Set::Drafting => Some(([1.5; 2], 0.75)),
+        Set::Own(pack) => pack.print,
+        _ => None,
+    };
+    let print = print.filter(|_| mark(name).is_some());
+    let accent = current(ctx).1;
+    let under = print.map(|(offset, alpha)| image(offset.into(), accent.gamma_multiply(alpha)));
+    under
+        .into_iter()
+        .chain([image(Vec2::ZERO, color)])
+        .collect()
 }
 
 #[test]
@@ -363,7 +457,6 @@ fn every_icon_draws_something_in_every_set() {
 
 #[test]
 fn marks_and_objects_belong_to_known_icons() {
-    let is_known = |name: &str| lines().any(|(known, ..)| known == name);
     for line in MARKS.lines().filter(|line| !line.starts_with('#')) {
         let name = line.split(' ').next().unwrap();
         assert!(is_known(name) && mark(name).is_some(), "{line}");
