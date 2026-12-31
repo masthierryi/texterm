@@ -44,7 +44,7 @@ One file adds one thing:
 | A color theme | A Zed `.json` in `crates/core/data/themes/` with its license, and a line in `SHIPPED` of `theme/zed.rs` |
 | An icon | A line in `crates/interface/data/icons/line.txt` |
 | A tool window button | A `Tool` in `left_bar` or `right_bar` of `src/app/shell.rs` |
-| An interface style | A folder in `styles/`, as `RICING.md` says, then `python3 tools/styles.py` and its pictures (`UPDATE_SNAPSHOTS=1 cargo test pictures`) |
+| An interface style | A folder in `styles/`, as `RICING.md` says, then `python3 tools/styles.py`. Inspect with the ignored `capture_style_pictures` test in `RICING.md` |
 | What a style can draw | A layer in `styles/package/paint.rs` or a setting in `styles/package.rs`; never a condition with the name of a style |
 | A template of the gallery | A folder in `gallery/`, then `python3 tools/gallery.py` |
 | A grammar rule | A line in `crates/editor/data/grammar.txt` |

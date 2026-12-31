@@ -262,8 +262,17 @@ fonts I may share, with their licenses. Say at the end what the format could not
 ## A style in the repository
 
 Put the folder in `styles/<id>/`, with the license of each font and picture, and run
-`python3 tools/styles.py`, which writes the ZIP. Then record its pictures and look at each one:
-`UPDATE_SNAPSHOTS=1 cargo test --locked pictures`. The tests open every ZIP and refuse a warning.
+`python3 tools/styles.py`, which writes the ZIP. Package tests validate the styles.
+For a manual visual inspection on Windows, set `TEXTERM_PICTURE` to the style ID and run
+
+```powershell
+$env:TEXTERM_PICTURE = "orchard"
+cargo test --locked capture_style_pictures -- --ignored
+Remove-Item Env:TEXTERM_PICTURE
+```
+
+The ignored test saves dark and light views in `target/pictures/orchard/`.
+It requires a working graphics renderer. Review the images locally; no reference images are compared.
 
 What the format cannot say becomes a new kind of layer or setting, for every style, and not a condition
 with the name of one: see `styles/package/paint.rs` in the [architecture](docs/en/architecture.md). Format 1

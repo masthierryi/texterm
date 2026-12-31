@@ -86,7 +86,7 @@ winresource = "0.1"
 serde_json.workspace = true
 texterm-interface = { path = "crates/interface", features = ["testing"] }
 
-# The pictures of the styles are compared on Windows, where a renderer without a card is always there.
+# Manual style captures use the Windows test renderer.
 [target.'cfg(windows)'.dev-dependencies]
 egui_kittest.workspace = true
 

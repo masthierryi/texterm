@@ -4,7 +4,7 @@
 //! moment of each. It goes neither to Git nor to another computer: the list is about this
 //! machine. Opening a project calls `add`; the first screen reads with `load` and removes
 //! with `remove`.
-use crate::files::{folders::local_dir, write_data_file};
+use crate::files::write_data_file;
 use serde::{Deserialize, Serialize};
 use std::{
     io,
@@ -29,7 +29,12 @@ struct File {
 }
 
 fn file() -> PathBuf {
-    local_dir().join("recent.toml")
+    // Tests draw and update the menu concurrently. Keep their recent lists separate.
+    #[cfg(any(test, feature = "testing"))]
+    let folder = crate::files::folders::config_dir();
+    #[cfg(not(any(test, feature = "testing")))]
+    let folder = crate::files::folders::local_dir();
+    folder.join("recent.toml")
 }
 
 /// A missing or damaged file is an empty list: nothing is lost with it.

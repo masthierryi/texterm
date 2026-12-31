@@ -172,7 +172,8 @@ impl Texterm {
             self.tools.names = names;
             self.tools.references = references;
             let buffer = &self.buffers[self.active];
-            if self.completion.is_none()
+            if self.config.has(Module::Autocomplete)
+                && self.completion.is_none()
                 && crate::editor::autocomplete::Completion::wants_names(buffer)
             {
                 self.completion =

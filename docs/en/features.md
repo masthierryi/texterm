@@ -478,8 +478,8 @@ Portuguese; Mica and Acrylic on Windows. Optional sounds.
 | **Auto-Save** | **File** | Saves by itself when the typing pauses. | No |
 | **Save Version...** | **File**, `Ctrl+Alt+S` | A named copy of the project in the local history. | No |
 | **Version History...** | **File** | Compares the versions and restores file by file. | No |
-| **Import (Word, LibreOffice, HTML, EPUB and others)...** | **File** | Turns the document of another program into LaTeX, Typst or Markdown, with Pandoc, and lists what did not cross. | No |
-| **Export (Word, LibreOffice, HTML, EPUB and others)...** | **File** | The other way, with Pandoc. | Only if the document names an image of another address, which Pandoc fetches |
+| **Import from other formats...** | **File** | Turns the document of another program into LaTeX, Typst or Markdown, with Pandoc, and lists what did not cross. | No |
+| **Export to other formats...** | **File** | The other way, with Pandoc. | Only if the document names an image of another address, which Pandoc fetches |
 | **Project Tree** | **View**, `Ctrl+Shift+E` | The files: creating, renaming, moving, filtering and showing in the folder of the system. | No |
 | **Quit** | **File**, `Ctrl+Q` | Closes the program, and asks about what was not saved. | No |
 

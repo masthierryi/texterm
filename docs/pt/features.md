@@ -479,8 +479,8 @@ Mica e Acrylic no Windows. Sons opcionais.
 | **Salvar automaticamente** | **Arquivo** | Salva sozinho quando a digitação para. | Não |
 | **Salvar versão...** | **Arquivo**, `Ctrl+Alt+S` | Uma cópia do projeto com nome, no histórico local. | Não |
 | **Histórico de versões...** | **Arquivo** | Compara as versões e restaura arquivo por arquivo. | Não |
-| **Importar (Word, LibreOffice, HTML, EPUB e outros)...** | **Arquivo** | Converte o documento de outro programa para LaTeX, Typst ou Markdown, pelo Pandoc, e lista o que não atravessou. | Não |
-| **Exportar (Word, LibreOffice, HTML, EPUB e outros)...** | **Arquivo** | O caminho inverso, pelo Pandoc. | Só se o documento citar uma imagem de outro endereço, que o Pandoc busca |
+| **Importar de outros formatos...** | **Arquivo** | Converte o documento de outro programa para LaTeX, Typst ou Markdown, pelo Pandoc, e lista o que não atravessou. | Não |
+| **Exportar para outros formatos...** | **Arquivo** | O caminho inverso, pelo Pandoc. | Só se o documento citar uma imagem de outro endereço, que o Pandoc busca |
 | **Árvore do projeto** | **Exibir**, `Ctrl+Shift+E` | Os arquivos: criar, renomear, mover, filtrar e mostrar na pasta do sistema. | Não |
 | **Sair** | **Arquivo**, `Ctrl+Q` | Fecha o programa e pergunta sobre o que não foi salvo. | Não |
 

@@ -23,6 +23,17 @@ fn seen(config: Config, text: &str) -> String {
 }
 
 #[test]
+fn every_style_draws_an_editor_frame() {
+    for style in ui::styles::names() {
+        let (ctx, mut app) = bare_app(styled(&style));
+        draw(&ctx, &mut app, SIZE, vec![]);
+        let output = frame_output(&ctx, &mut app, SIZE, vec![]);
+        assert!(!output.shapes.is_empty(), "{style}: no shapes");
+        assert!(app.editor_rect.is_positive(), "{style}: no editor");
+    }
+}
+
+#[test]
 fn fast_mode_leaves_out_the_buttons_of_the_compilation() {
     for style in ["modern_gui", "blocks", "orchard", "studio", "doll"] {
         let shown = |inline_preview| {

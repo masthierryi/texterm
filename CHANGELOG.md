@@ -2,17 +2,23 @@
 
 ## Unreleased
 
+## 0.6.2-beta.1
+
 ### Added
+
+- `texterm --import-style NAME` installs and activates a local style ZIP.
 
 - **Styles are packages:** a ZIP of text files and pictures, imported in Settings with a preview, without compiling. [RICING.md](RICING.md) has the format, and `styles/` the ones to download.
 - **Suggestions of others are told by name,** and reviewed one after the other in the comparison itself.
 - **The terminal style** has its symbol, `[∫_]`, search, equation, table and references in the menu bar, and SOURCE / FAST beside the mode.
-- **[Every command](docs/en/commands.md)** in one page: what it does, how to open it and whether it goes online.
-- **[How each feature works](docs/en/how-it-works.md):** the use, the options and what is behind each one, in few lines.
+- **[Every command](docs/en/features.md#commands)** in one page: what it does, how to open it and whether it goes online.
+- **[How each feature works](docs/en/features.md#how-it-works):** the use, the options and what is behind each one, in few lines.
 - **More of Vim:** `:wq`, `:x`, `:42`, `:s` and `:%s`, `?`, `*`, `#`, searches with regular expressions, `;` and `,`, `dj`, `dG`, `d}` and `<<`.
 - **Writing helper** (`Alt+H`), beside the cheatsheets: say what you want, such as *one equation on top of another*, and insert the code, with the same in LaTeX or Typst beside it.
 
 ### Changed
+
+- Style captures are available on demand. Automated tests exercise style rendering and packages without comparing reference images.
 
 - **Only Code and TUI come with the program,** and new people start with Code. Modern, Orchard, Studio, Blocks and Doll are ZIPs. Who used one of them, or its theme, icons or font, keeps the choice, sees Code and is told which file to import; the options come back with it. The styles made from them (`styles/*.toml`) too.
 - **The name of the computer is never used.** Before the first suggestion or session, texterm asks how you want to be called.

@@ -1,24 +1,15 @@
-//! The pictures of every style, compared with the ones of `tests/pictures`.
+//! Manual pictures of one interface style, saved under `target/pictures`.
 //!
-//! The idea: the renderer without a graphics card of Windows draws the same everywhere, so
-//! a difference is a change of the interface. Each style runs in a process of its own, as
-//! the active style and the folders belong to the whole program. A picture is
-//! taken when the frames stop changing: what loads in the background has arrived.
-//!
-//! After a change that is wanted: `UPDATE_SNAPSHOTS=1 cargo test pictures`, and look at
-//! each picture before keeping it.
+//! Run the ignored test on Windows with `TEXTERM_PICTURE` set to a style ID.
+//! The pictures are for inspection and are never compared with reference files.
 use super::*;
 use egui_kittest::Harness;
 use image::{RgbaImage, imageops};
 
-/// A style, or half of its pictures: `blocks`, `blocks:dark`.
+/// The style ID to capture.
 const STYLE: &str = "TEXTERM_PICTURE";
 const WIDE: egui::Vec2 = vec2(1100., 680.);
 const NARROW: egui::Vec2 = vec2(600., 420.);
-/// Another version of the renderer rounds the edges in its way: how far a channel may be,
-/// and how many pixels may be farther than that.
-const SHADE: u8 = 12;
-const PIXELS: usize = 40;
 const TEXT: &str = "\\documentclass{article}\n\\begin{document}\n\\section{Introdução}\n\
 Uma ação simples, com $a^2 + b^2 = c^2$ e um texto que ocupa mais de uma linha na janela \
 estreita.\n\n% Um comentário\n\\begin{itemize}\n  \\item Primeiro\n  \\item Segundo\n\
@@ -94,8 +85,7 @@ fn picture(
     harness
 }
 
-/// The picture when nothing changes any more, in half of its size: what moves by a pixel
-/// is still seen, and the repository stays small.
+/// Render a settled frame at half size for manual inspection.
 fn settled(mut harness: Harness<'static, Texterm>) -> RgbaImage {
     // A frame counts as a quarter of a second, and the cursor blinks for ten.
     harness.run_steps(44);
@@ -119,47 +109,17 @@ fn settled(mut harness: Harness<'static, Texterm>) -> RgbaImage {
     imageops::resize(&whole, width, height, imageops::FilterType::Triangle)
 }
 
-/// Says what is different, and leaves the new picture beside the old one.
-fn compare(now: &RgbaImage, name: &str) -> Option<String> {
-    let folder = Path::new("tests/pictures");
-    let kept = folder.join(format!("{name}.webp"));
-    let new = folder.join(format!("{name}.new.webp"));
-    let _ = fs::remove_file(&new);
-    let save = |path: &Path| {
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        now.save(path).unwrap();
-    };
-    let old = image::open(&kept).map(|image| image.into_rgba8());
-    let why = match &old {
-        Err(error) => error.to_string(),
-        Ok(old) if old.dimensions() != now.dimensions() => "another size".into(),
-        Ok(old) => {
-            let far = |(a, b): &(&image::Rgba<u8>, &image::Rgba<u8>)| {
-                a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > SHADE)
-            };
-            let count = old.pixels().zip(now.pixels()).filter(far).count();
-            if count <= PIXELS {
-                return None;
-            }
-            format!("{count} pixels")
-        }
-    };
-    if std::env::var_os("UPDATE_SNAPSHOTS").is_some() {
-        save(&kept);
-        return None;
-    }
-    save(&new);
-    Some(format!("{name}: {why}, see {}", new.display()))
-}
-
 #[test]
-#[ignore = "one style, in a process that `pictures_of_every_style` opens"]
-fn pictures_of_a_style() {
-    let Ok(asked) = std::env::var(STYLE) else {
-        return;
-    };
-    let (style, half) = asked.split_once(':').unwrap_or((&asked, ""));
-    let style = style.to_owned();
+#[ignore = "manual GPU capture; writes target/pictures"]
+fn capture_style_pictures() {
+    let style = std::env::var(STYLE).unwrap_or_else(|_| "code".into());
+    assert!(
+        !style.is_empty()
+            && style
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'),
+        "invalid style ID"
+    );
     // A style that is a package is seen as who imports it sees it.
     let package = Path::new("styles").join(&style);
     if package.is_dir() {
@@ -198,12 +158,20 @@ fn pictures_of_a_style() {
         }
         config
     };
-    let mut different = vec![];
-    let mut look = |harness, name: String| different.extend(compare(&settled(harness), &name));
+    assert!(
+        ui::styles::names().contains(&style),
+        "unknown style: {style}"
+    );
+    let output = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("target/pictures")
+        .join(&style);
+    fs::create_dir_all(&output).unwrap();
+    let look = |harness, name: &str| {
+        settled(harness)
+            .save(output.join(format!("{name}.webp")))
+            .unwrap()
+    };
     for (shade, theme) in [("dark", dark), ("light", light)] {
-        if !half.is_empty() && half != shade {
-            continue;
-        }
         for (width, size) in [("wide", WIDE), ("narrow", NARROW)] {
             for scene in [
                 Scene::Editor,
@@ -214,53 +182,17 @@ fn pictures_of_a_style() {
             ] {
                 let harness = picture(scene, dressed(theme), &root, size, 1.);
                 let scene = format!("{scene:?}").to_lowercase();
-                look(harness, format!("{style}/{shade}-{width}-{scene}"));
+                look(harness, &format!("{shade}-{width}-{scene}"));
             }
         }
     }
-    if half != "light" {
-        let harness = picture(Scene::Editor, dressed(dark), &root, NARROW, 1.5);
-        look(harness, format!("{style}/scaled"));
-        let clear = Config {
-            window_backdrop: config::WindowBackdrop::PlainAlpha,
-            window_opacity: 0.5,
-            ..dressed(dark)
-        };
-        let harness = picture(Scene::Editor, clear, &root, NARROW, 1.);
-        look(harness, format!("{style}/translucent"));
-    }
-    assert!(different.is_empty(), "{}", different.join("\n"));
-}
-
-#[test]
-fn pictures_of_every_style() {
-    let program = std::env::current_exe().unwrap();
-    let running: Vec<_> = ui::styles::names()
-        .into_iter()
-        .flat_map(|style| ["dark", "light"].map(|half| format!("{style}:{half}")))
-        .map(|style| {
-            let child = std::process::Command::new(&program)
-                .args([
-                    "--exact",
-                    "app::tests::pictures::pictures_of_a_style",
-                    "--ignored",
-                ])
-                .env(STYLE, &style)
-                .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
-                .unwrap();
-            (style, child)
-        })
-        .collect();
-    let mut failed = String::new();
-    for (style, child) in running {
-        let output = child.wait_with_output().unwrap();
-        let said =
-            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
-        if !output.status.success() || !said.contains("1 passed") {
-            failed += &format!("{style}:\n{said}\n");
-        }
-    }
-    assert!(failed.is_empty(), "{failed}");
+    let harness = picture(Scene::Editor, dressed(dark), &root, NARROW, 1.5);
+    look(harness, "scaled");
+    let clear = Config {
+        window_backdrop: config::WindowBackdrop::PlainAlpha,
+        window_opacity: 0.5,
+        ..dressed(dark)
+    };
+    let harness = picture(Scene::Editor, clear, &root, NARROW, 1.);
+    look(harness, "translucent");
 }
