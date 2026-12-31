@@ -812,7 +812,7 @@ interface_texts! {
     pdf_display = "Display";
     menu = "Menu bar";
     mode = "Editor mode";
-    hints = "Show hints on startup";
+    hints = "Show the welcome page when no project is open";
     find = "Find";
     replace = "Replace";
     next_match = "Next";

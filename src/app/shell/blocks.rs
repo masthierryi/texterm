@@ -265,7 +265,9 @@ impl Texterm {
                 .on_hover_text(format!("{count}  -  {} / 100", total % 100));
         }
         let expanded = self.config.show_problems_panel;
-        if !self.sees(Panel::Problems)
+        // The chat would float over the welcome page.
+        if self.home.is_some()
+            || !self.sees(Panel::Problems)
             || (!expanded && (!self.config.show_status_bar || !self.sees(Panel::Status)))
         {
             return;

@@ -16,6 +16,7 @@ impl Texterm {
             | Pending::Recovered
             | Pending::Join
             | Pending::ExitSession
+            | Pending::Blank
             | Pending::Quit => self.buffers.iter().position(|buffer| buffer.dirty),
         }
     }
@@ -27,6 +28,25 @@ impl Texterm {
             Pending::CloseTab(i) => index == i,
             _ => true,
         }
+    }
+
+    /// No folder, no PDF and, if nothing is left open, an empty document.
+    fn leave_project(&mut self) {
+        if self.buffers.is_empty() {
+            self.buffers
+                .push(DocumentBuffer::new(None, BufferKind::Document, ""));
+        }
+        self.project.global(&mut self.config);
+        self.project = Project::default();
+        self.tree = Default::default();
+        self.viewer = Default::default();
+        self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
+        self.show_pdf = false;
+        self.revision = None;
+        self.sync_index = None;
+        self.queued_compile = None;
+        self.history.reset_project();
+        self.switch(0);
     }
 
     pub(super) fn request(&mut self, pending: Pending, ctx: &Context) {
@@ -44,7 +64,7 @@ impl Texterm {
         }
         if matches!(
             pending,
-            Pending::Folder | Pending::Join | Pending::Recovered
+            Pending::Folder | Pending::Join | Pending::Recovered | Pending::Blank
         ) && self.session_git_root().is_some()
         {
             self.switch_prompt = Some(pending);
@@ -81,22 +101,21 @@ impl Texterm {
                         .as_deref()
                         .is_some_and(|p| self.collaboration.owns(p))
                 });
-                if self.buffers.is_empty() {
-                    self.buffers
-                        .push(DocumentBuffer::new(None, BufferKind::Document, ""));
-                }
-                self.project.global(&mut self.config);
-                self.project = Project::default();
-                self.tree = Default::default();
-                self.viewer = Default::default();
-                self.pdf = self.config.has(Module::Pdf).then(PdfView::default);
-                self.show_pdf = false;
-                self.revision = None;
-                self.sync_index = None;
-                self.queued_compile = None;
-                self.history.reset_project();
                 self.collaboration.exit_guest();
-                self.switch(0);
+                self.leave_project();
+            }
+            Pending::Blank => {
+                for index in 0..self.buffers.len() {
+                    if !self.discard_images(index) {
+                        return;
+                    }
+                }
+                self.remember_view();
+                self.buffers.clear();
+                self.collaboration.stop();
+                self.leave_project();
+                self.home = None;
+                self.focus_editor = true;
             }
             Pending::Join => {
                 if let Some(root) = self.collaboration.prepared_root() {
@@ -948,8 +967,7 @@ impl Texterm {
                 self.focus_editor = true;
             }
             Go::Settings => self.action(Action::Settings, ctx),
-            Go::New => self.action(Action::New, ctx),
-            Go::Temp => self.action(Action::TempFile, ctx),
+            Go::Blank => self.request(Pending::Blank, ctx),
             Go::File(path) => {
                 self.open_project_file(path);
             }

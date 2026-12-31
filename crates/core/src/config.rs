@@ -164,7 +164,8 @@ panel_elevation = 0.5
 menu_bar_mode = "hidden" # hover, always, or hidden
 blocks_menu_bar_mode = "always"
 tui_menu_bar_mode = "always"
-show_hints_on_startup = true
+show_hints_on_startup = true # the welcome page, when no project is open
+open_last_project = true
 
 # Editing.
 corner_radius = 10
@@ -467,6 +468,7 @@ pub struct Config {
     pub blocks_menu_bar_mode: String,
     pub tui_menu_bar_mode: String,
     pub show_hints_on_startup: bool,
+    pub open_last_project: bool,
     pub corner_radius: u8,
     pub editor_mode: String,
     pub inline_preview: bool,

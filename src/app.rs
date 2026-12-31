@@ -89,6 +89,8 @@ enum Pending {
     Recovered,
     Join,
     ExitSession,
+    /// The editor with no file and no folder.
+    Blank,
     CloseBuffer,
     CloseTab(usize),
     Quit,
@@ -335,13 +337,9 @@ impl Texterm {
         let notices = notices.or_else(|| shortcut_problems(&bindings));
         let (font, ui_font) = crate::ui::fonts::load(ctx, &config);
         config.inline_preview &= config.has(Module::Fast);
-        let home = config.show_hints_on_startup.then(|| {
-            ui::home::Home::new(if first_launch {
-                ui::home::Page::Start
-            } else {
-                ui::home::Page::Projects
-            })
-        });
+        let home = config
+            .show_hints_on_startup
+            .then(|| ui::home::Home::new(ui::home::Page::Start));
         let snippets = if cfg!(test) {
             Ok(Snippets::shipped())
         } else {

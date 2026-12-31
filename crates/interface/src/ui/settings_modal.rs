@@ -975,6 +975,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             ui,
             vec![
                 (&s.hints, &mut c.show_hints_on_startup),
+                ("Always open the last project", &mut c.open_last_project),
                 (&s.menu_hint, &mut c.show_menu_hint),
             ],
         );
