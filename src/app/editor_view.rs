@@ -564,8 +564,8 @@ impl Texterm {
                     }
                 }
                 if let Some((span, time)) = &self.sync_highlight {
-                    let glow =
-                        ui::widgets::jump_glow(now - *time).filter(|_| span.end <= buffer.len());
+                    let glow = ui::widgets::jump_glow(ui.ctx(), now - *time)
+                        .filter(|_| span.end <= buffer.len());
                     if let Some(glow) = glow
                         && view.contains(span.start)
                     {
@@ -589,7 +589,6 @@ impl Texterm {
                                 fill,
                             );
                         }
-                        ui.ctx().request_repaint();
                     }
                     if glow.is_none() {
                         self.sync_highlight = None;

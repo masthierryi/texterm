@@ -1101,10 +1101,17 @@ impl Models {
 }
 
 /// The strength of the mark of a jump, some seconds after it: whole for an instant, for
-/// the eye to find it, and then fading.
-pub fn jump_glow(seconds: f64) -> Option<f32> {
+/// the eye to find it, and then fading. Asks for the next frame only when something
+/// changes: Windows paints the window on top first, and one that never rests leaves the
+/// other without a frame.
+pub fn jump_glow(ctx: &egui::Context, seconds: f64) -> Option<f32> {
     let glow = 1. - ((seconds - 0.7) / 1.5).max(0.) as f32;
-    (glow > 0.).then_some(glow)
+    if glow <= 0. {
+        return None;
+    }
+    let wait = (0.7 - seconds).max(0.033);
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+    Some(glow)
 }
 
 pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
