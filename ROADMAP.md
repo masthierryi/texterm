@@ -114,6 +114,9 @@
 - [ ] macOS: a package is built, and nobody has opened it on a real Mac
 - [ ] Code signing (SmartScreen) and MSIX
 - [ ] AI, Zotero, Mendeley, GitHub, GitLab and Gitea with real models and accounts
+- [ ] OAuth of Mendeley with a real account and a registered application (so far only a mock server)
+- [ ] OAuth for GitHub, GitLab, Gitea and Forgejo: sign in through the browser, in place of a pasted personal token
+- [ ] OAuth for Zotero, in place of a pasted key
 - [ ] A direct session between two homes, through the public relay
 - [x] Suggested changes, through Git or in a session, written only when someone accepts
 
