@@ -48,6 +48,7 @@ One file adds one thing:
 | A template of the gallery | A folder in `gallery/`, then `python3 tools/gallery.py` |
 | A grammar rule | A line in `crates/editor/data/grammar.txt` |
 
+Terms: *style* is the interface (Orchard, TUI…), *theme* its colors, *layout* the places of the panels; *compile* is the action, *compiler* the program, *Source* and *Fast* the two modes. The look of the PDF of Markdown is its *appearance*.
 Texts: write English and show it through `tr("…")`; a test fails when Portuguese lacks it.
 Jumps: `alignment.rs` pairs the words, and `pdf_viewer/accuracy.rs` measures them with real TeX, Typst and Pandoc. Run it before and after touching either. Typst and Markdown have no SyncTeX map: `Index::without_map` pairs `alignment::words_of` the source with the words of the PDF, so their jumps are best effort.
 Network: every request goes through `crates/core/src/network.rs`, starts from a click and is in `NETWORK.md`; every log goes through `privacy::redact`; every key through `vault.rs`, as a `Secret`.

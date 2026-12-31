@@ -1248,19 +1248,12 @@ fn every_row_family_shares_the_style_row_height() {
         let mut widths = (0., 0.);
         ctx.run_ui(egui::RawInput::default(), |ui| {
             sync_style(ui.ctx(), &c);
-            heights.push(
-                row(ui, "Git Source Control", "F10", Some(Some(true)))
-                    .rect
-                    .height(),
-            );
+            heights.push(row(ui, "Git", "F10", Some(Some(true))).rect.height());
             heights.push(option_row(ui, "Option", true, None, None).rect.height());
             heights.push(tab(ui, p, "main.tex", true).rect.height());
             heights.push(tool(ui, &c, 20.).0.height());
             heights.push(dropdown_button(ui, "Value", 120.).rect.height());
-            widths = (
-                row_width(ui, "Git Source Control", "F10"),
-                row_width(ui, "Git Source Control", ""),
-            );
+            widths = (row_width(ui, "Git", "F10"), row_width(ui, "Git", ""));
         })
         .textures_delta
         .clear();

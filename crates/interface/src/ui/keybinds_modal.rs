@@ -13,7 +13,7 @@ use egui::Ui;
 fn title(group: &str) -> &'static str {
     match group {
         "file" => "Files and tabs",
-        "build" => "Build and PDF",
+        "build" => "Compilation and PDF",
         "view" => "Panels and bars",
         "editor" => "Text",
         "format" => "Formatting and insertion",

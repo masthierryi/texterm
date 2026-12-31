@@ -594,7 +594,7 @@ async fn session(
                             }else if frame.payload == b"COMPILE_MISSING_INPUT" {
                                 let _=events.send(Event::CompileError(r"A file of the document was not found. Check the paths of files and figures after renames."));
                             }else if frame.payload == b"COMPILE_FAILED" {
-                                let _=events.send(Event::CompileError(r"Host build failed. Check the errors and the files that were renamed."));
+                                let _=events.send(Event::CompileError(r"Host compilation failed. Check the errors and the files that were renamed."));
                             }else if matches!(&frame.payload[..],b"COMPILE_DENIED"|b"FORBIDDEN"){
                                 let _=events.send(Event::CompileError("Host compile denied or disabled."));
                             }else if frame.payload.starts_with(b"FILE_") {

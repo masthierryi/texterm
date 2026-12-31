@@ -8,7 +8,7 @@
 | A LaTeX package is missing | TeX Live: `tlmgr install name`. MiKTeX downloads it alone, except in offline mode |
 | Markdown does not become a PDF | Pandoc reads the text, but another program draws the pages: install LaTeX, Typst, WeasyPrint or wkhtmltopdf |
 | The build never ends | TeX may wait for an answer nobody will give. **Stop** ends every process; the last line of the log says where |
-| An error that makes no sense | **Compiler > Clean aux rebuild**. If the saved preamble is the reason, turn it off in **Settings > LaTeX** |
+| An error that makes no sense | **Compilation > Clean aux rebuild**. If the saved preamble is the reason, turn it off in **Settings > LaTeX** |
 | It works in the terminal and not here | texterm compiles outside the folder of the project. A document that reads its own auxiliary files by a fixed path needs a [recipe](configuration.md#recipes) |
 
 ## The PDF comes out, but does not appear

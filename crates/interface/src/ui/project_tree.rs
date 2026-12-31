@@ -384,7 +384,7 @@ impl Tree {
     fn filter_rows(&mut self, ui: &mut Ui, c: &mut crate::config::Config) {
         let labels = [
             "Show hidden files",
-            "Hide build/temp",
+            "Hide temporary files",
             "Folders first",
             "Reverse",
         ];

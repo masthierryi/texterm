@@ -578,10 +578,10 @@ impl Texterm {
         let status = self.build_status.as_ref()?;
         let (mark, rest) = status.split_once(' ').unwrap_or(("", status));
         let (color, name) = match mark {
-            "✓" => (p.success, "Build completed"),
-            "✗" => (p.error, "Build failed"),
-            "●" => (p.accent, "Build in progress"),
-            "■" => return Some((p.warning, tr("Build canceled").into())),
+            "✓" => (p.success, "Compilation completed"),
+            "✗" => (p.error, "Compilation failed"),
+            "●" => (p.accent, "Compilation in progress"),
+            "■" => return Some((p.warning, tr("Compilation canceled").into())),
             _ => return Some((p.warning, status.clone())),
         };
         // How many steps ran stays in the log of the compilation.

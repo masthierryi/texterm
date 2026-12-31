@@ -364,7 +364,7 @@ interface_texts! {
     vim_showcmd = "Vim pending command";
     invert_colors = "Invert Colors";
     path_exists = "File or Folder Already Exists";
-    hide_build_files = "Hide Build/Temp Files";
+    hide_build_files = "Hide temporary files";
     image_default_dir = "Image folder";
     image_placement = "Figure placement";
     image_default_width = "Image width factor";
@@ -450,7 +450,7 @@ interface_texts! {
     author_alignment = "Author";
     date_alignment = "Date";
     caption_alignment = "Captions";
-    compiler_mode = "Compiler Mode";
+    compiler_mode = "Source Mode";
     follow_theme = "Follow theme";
     pdf_strip = "Status bar color";
     fold_part = "Part";
@@ -514,7 +514,7 @@ interface_texts! {
     git_restore = "Restore to Buffer";
     git_diff = "Diff";
     git_snapshot = "Snapshot";
-    git_none = "Open a project inside a Git repository to use source control.";
+    git_none = "Open a project inside a Git repository to use Git.";
     git_busy = "Running Git…";
     git_error = "Git could not complete the operation.";
     git_missing = "Could not start Git. Check that Git is installed and on PATH.";
@@ -555,7 +555,7 @@ interface_texts! {
     hover_top = "Hover Top Edge";
     show_top = "Reveal the menu bar";
     edit_switch = "Click to switch between Vim (Normal, Insert, Visual) and Standard editing";
-    preview_switch = "Click to switch between PDF compilation and in-place live preview";
+    preview_switch = "Switches between Source Mode and Fast Mode";
     snippet_jump = "Expand a snippet or jump to the next field. Visual selections fill ${VISUAL}.";
     pan_drag = "Right-Drag";
     click_right = "Right-Click";
@@ -650,7 +650,7 @@ interface_texts! {
     min_symbol = "−";
     edit_recipes = "Edit Recipes";
     last_used = "Last Used";
-    default_recipe = "Default Compile Recipe";
+    default_recipe = "Default recipe";
     recipes_error = "Could not load recipes.toml: {error}";
     recipes_help = "Give each recipe its own section, name, and steps. Use optimized or draft in options, or omit options to run every step. Quote arguments containing spaces. %DOC% includes the filename extension and %DOC_NO_EXT% omits it. Save to reload.";
     always_on_top = "Always on Top";
@@ -667,8 +667,7 @@ interface_texts! {
     discovery = "Window & Discovery";
     behavior = "Editor & Behavior";
     typography = "Typography";
-    appearance = "Appearance & Theme";
-    compile_mode = "[COMPILE]";
+    compile_mode = "[SOURCE]";
     fast = "[FAST]";
     need_path = "Save the document or open a project first.";
     image_exists = "Image Already Exists";
@@ -701,7 +700,7 @@ interface_texts! {
     key_ref = "Keybindings Cheatsheet";
     snippet_ref = "Snippets Cheatsheet";
     help_menu = "Help";
-    compiler_menu = "Compiler";
+    compiler_menu = "Compilation";
     project = "Project";
     tree = "Project Tree";
     wrap = "Word Wrap";
@@ -745,7 +744,7 @@ interface_texts! {
     copy_all = "Copy All";
     copy_log = "Copy Log";
     format_fallback = "[texterm] {reason} Using normal compilation.";
-    compile_on_save = "Auto-compile (on save)";
+    compile_on_save = "Compile on save";
     auto_save = "Auto-Save";
     save_as = "Save As...";
     folder = "Open Folder (Project)";
@@ -777,8 +776,6 @@ interface_texts! {
     accent = "Accent";
     reset = "Reset";
     indent = "Indent width";
-    compiler = "Compiler Command";
-    args = "Compiler Arguments";
     general = "General";
     editor_tab = "Editor";
     images = "Paste image from clipboard";
@@ -841,7 +838,7 @@ interface_texts! {
     cache_cleaned = "Build cache cleared.";
     cache_busy = "Wait for the current build to finish before clearing the cache.";
     step_skipped = "Skipped unnecessary pass";
-    workflow_help = "Turn off Fast Mode to use Compile Mode.";
+    workflow_help = "Turn off Fast Mode to compile.";
     compile = "Full Run";
     toggle_pdf = "PDF Viewer";
     toggle_preview = "Fast Mode";

@@ -57,7 +57,7 @@ conectar](configuration.md#zotero-e-mendeley)).
 ## 3. Typst
 
 1. Crie um projeto Typst em branco.
-2. Ligue **Compilador > Compilar ao salvar** e **Arquivo > Salvar automaticamente**. O PDF acompanha
+2. Ligue **Compilação > Compilar ao salvar** e **Arquivo > Salvar automaticamente**. O PDF acompanha
    a digitação, porque o programa `typst` fica aberto entre uma compilação e outra.
 3. Os mesmos atalhos escrevem as marcas do Typst: `Ctrl+B` põe `*…*`, e `Alt+T` edita `#table`.
 
@@ -67,7 +67,7 @@ conectar](configuration.md#zotero-e-mendeley)).
 
 1. Crie `notas.md`. O Modo Rápido o mostra formatado: títulos, listas, tarefas, tabelas, código,
    fórmulas e notas.
-2. `F5` gera o PDF pelo Pandoc. O motor e o estilo (GitHub, acadêmico ou seu) estão em
+2. `F5` gera o PDF pelo Pandoc. O motor e a aparência (GitHub, acadêmico ou seu) estão em
    **Configurações > Typst e Markdown**.
 3. HTML dentro do `.md` funciona como em um README do GitHub:
 

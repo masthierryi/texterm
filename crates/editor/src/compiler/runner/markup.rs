@@ -217,7 +217,7 @@ fn pandoc(
         program.display(),
         tr("PDF engine"),
         path.display(),
-        tr("Style of the document"),
+        tr("PDF appearance"),
         config.markdown_style
     )));
     let mut cmd = Command::new(program);

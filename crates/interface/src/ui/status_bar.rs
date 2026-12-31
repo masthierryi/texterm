@@ -221,7 +221,7 @@ fn markdown_rows(ui: &mut Ui, c: &Config) -> Option<Way> {
         }
     }
     super::widgets::divider(ui);
-    ui.weak(tr("Style of the document"));
+    ui.weak(tr("PDF appearance"));
     for (style, name) in MARKDOWN_STYLES {
         let is_current = c.markdown_style == style;
         if super::widgets::option_row(ui, name, is_current, None, None).clicked() {

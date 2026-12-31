@@ -1753,7 +1753,7 @@ fn relay(ui: &mut Ui, relay: &mut String) {
 /// What only TeX has.
 fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
     let p = c.clone();
-    card(ui, &p, &s.compiler_mode, |ui| {
+    card(ui, &p, &s.compile_tab, |ui| {
         toolchain_picker(ui, c, s);
         let mut items = vec![
             ("last_used", s.last_used.as_str()),
@@ -1967,12 +1967,17 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
         choice(ui, "PDF engine", &mut c.markdown_engine, &engines);
         choice(
             ui,
-            "Style of the document",
+            "PDF appearance",
             &mut c.markdown_style,
             &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
         );
-        text_row(ui, "Custom style file", &mut c.markdown_style_file, "None");
-        if visible(ui, "Custom style file") {
+        text_row(
+            ui,
+            "Custom appearance file",
+            &mut c.markdown_style_file,
+            "None",
+        );
+        if visible(ui, "Custom appearance file") {
             let engine = match c.markdown_engine.as_str() {
                 "auto" => markup::pdf_engine(c).map_or("lualatex", |(engine, _)| engine),
                 engine => engine,
