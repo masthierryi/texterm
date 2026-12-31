@@ -18,11 +18,15 @@ struct Fixture {
 
 impl Fixture {
     async fn start() -> io::Result<Self> {
+        Self::start_with("ç ã é 😀").await
+    }
+
+    async fn start_with(text: &str) -> io::Result<Self> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let addr = listener.local_addr()?;
         let dir = tempfile::tempdir()?;
         let path = dir.path().canonicalize()?.join("main.tex");
-        std::fs::write(&path, "ç ã é 😀")?;
+        std::fs::write(&path, text)?;
         let mut meta = storage::Metadata::default();
         meta.files.insert("main".into(), "main.tex".into());
         let data = dir.path().join(".texterm");

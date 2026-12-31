@@ -113,7 +113,7 @@ fn packet(
         payload.extend(field.as_bytes());
     }
     payload.extend(body);
-    if payload.len() > transport::CHUNK_SIZE {
+    if payload.len() > FrameKind::SyncText.limit() {
         return Err(io::ErrorKind::FileTooLarge.into());
     }
     Ok(Frame {
@@ -329,7 +329,7 @@ impl Server {
                 + 11
                 + p.key.len()
                 + p.guid.len()
-                > transport::CHUNK_SIZE
+                > FrameKind::SyncText.limit()
             {
                 return Err(io::ErrorKind::FileTooLarge.into());
             }

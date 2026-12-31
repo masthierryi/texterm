@@ -306,12 +306,38 @@ async fn binary_size_and_version_close_codes() -> io::Result<()> {
     let mut a = f.socket(Role::Editor).await;
     send(&mut a, FrameKind::SyncText, &[2, 0]).await;
     closed(&mut a, 4002).await;
-    let mut b = f.socket(Role::Editor).await;
-    b.send(Message::binary(vec![2; transport::CHUNK_SIZE + 11]))
-        .await
-        .unwrap();
-    closed(&mut b, 4004).await;
+    for kind in [FrameKind::Control, FrameKind::FileOp] {
+        let mut b = f.socket(Role::Editor).await;
+        let mut large = vec![0; transport::CHUNK_SIZE + 3];
+        large[0] = kind as u8;
+        b.send(Message::binary(large)).await.unwrap();
+        closed(&mut b, 4004).await;
+    }
     assert_eq!(f.text(), "ç ã é 😀".as_bytes());
+    Ok(())
+}
+
+/// A thesis in one file opens, and a large paste or a comment on it reaches the others.
+#[tokio::test]
+async fn a_text_larger_than_a_chunk_is_shared() -> io::Result<()> {
+    let text = "ação 🙂 text\n".repeat(1024 * 1024 / 17 + 1);
+    assert!(text.len() > 1024 * 1024);
+    let f = Fixture::start_with(&text).await?;
+    let mut a = f.peer(Role::Editor).await;
+    let mut b = f.peer(Role::Viewer).await;
+    assert!(a.text() == text && b.text() == text);
+    let paste = "ç🙂".repeat(transport::CHUNK_SIZE / 4);
+    a.tab.replace(4..4, &paste);
+    a.publish().await;
+    a.receive().await;
+    b.receive().await;
+    assert!(a.text().contains(&paste) && b.text() == a.text());
+    a.tab.create_review_as(0..4, "review", "Ana").unwrap();
+    a.publish().await;
+    a.receive().await;
+    b.receive().await;
+    assert_eq!(b.tab.reviews().len(), 1);
+    assert!(f.text() == a.text().into_bytes());
     Ok(())
 }
 
