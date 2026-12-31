@@ -24,7 +24,10 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
                 .iter()
                 .position(|(own, _)| own == panel)
                 .expect("same list");
-            let automatic = format!("{} ({})", tr("Automatic"), tr(now.name()));
+            let automatic = match panel {
+                Panel::Outline => tr("Below the project tree").into(),
+                _ => format!("{} ({})", tr("Automatic"), tr(now.name())),
+            };
             let mut items = vec![(None, automatic.as_str())];
             let all = [Side::Left, Side::Right, Side::Top, Side::Bottom];
             items.extend(all.map(|side| (Some(side), tr(side.name()))));
@@ -125,7 +128,14 @@ fn miniature(ui: &mut Ui, c: &Config) {
         let at = rect.center() - text.size() / 2.;
         ui.painter().with_clip_rect(rect).galley(at, text, color);
     };
-    for (panel, side) in c.panels.sides(c.modules) {
+    let sides = c.panels.sides(c.modules);
+    let has_outline = sides.iter().any(|(panel, _)| *panel == Panel::Outline);
+    let is_column = |(panel, side): &(Panel, Side)| *panel == Panel::Tree && !side.is_row();
+    let is_shared = has_outline && c.panels.is_outline_with_tree() && sides.iter().any(is_column);
+    for (panel, side) in sides {
+        if is_shared && panel == Panel::Outline {
+            continue;
+        }
         let part = if side.is_row() { 0.24 } else { 0.27 };
         let thick = if panel == Panel::Pdf {
             part * 1.4
@@ -143,6 +153,13 @@ fn miniature(ui: &mut Ui, c: &Config) {
                 let (left, own) = rest.split_top_bottom_at_fraction(1. - thick);
                 (own, left)
             }
+        };
+        let own = if is_shared && panel == Panel::Tree {
+            let (own, low) = own.split_top_bottom_at_fraction(0.6);
+            paint(low, palette.panel, tr(Panel::Outline.name()));
+            own
+        } else {
+            own
         };
         paint(own, palette.panel, tr(panel.name()));
         rest = left;

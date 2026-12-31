@@ -7,7 +7,8 @@
 //! `auto` is for the panels of the core. The total of awake panels is counted, with the
 //! editor: if even, the panel goes to the right; if odd, to the side with fewer panels,
 //! and on a tie to the right. It counts the awake ones, and not the open ones, so that
-//! opening a panel does not move another to the other side.
+//! opening a panel does not move another to the other side. The outline is the exception:
+//! its `auto` is the lower part of the column of the tree.
 //!
 //! F1 to F4 follow the `hjkl` of Vim: left, down, up, right. Each key may hide a whole
 //! side or a single panel (`Hide`). A whole side never takes the PDF nor the preview
@@ -52,7 +53,7 @@ const PANELS: [(Panel, &str, Option<Side>); 10] = [
     (Panel::Pdf, "pdf", None),
     (Panel::Strip, "strip", Some(Side::Bottom)),
     (Panel::Problems, "problems", Some(Side::Bottom)),
-    (Panel::Outline, "outline", Some(Side::Left)),
+    (Panel::Outline, "outline", None),
     (Panel::Menu, "menu", Some(Side::Top)),
     (Panel::Tabs, "tabs", Some(Side::Top)),
     (Panel::Status, "status", Some(Side::Bottom)),
@@ -124,20 +125,35 @@ impl Places {
     /// Each awake panel with its side, in the order they are placed.
     pub fn sides(&self, modules: Modules) -> Vec<(Panel, Side)> {
         let awake = || self.0.iter().filter(|(panel, _)| panel.is_awake(modules));
-        // The outline goes with the tree: it does not weigh where the others go.
+        // The outline does not weigh where the others go.
         let counted = || awake().filter(|(panel, _)| *panel != Panel::Outline);
         let total = counted().count() + 1; // and the editor
         let count = |side| counted().filter(|(_, own)| *own == Some(side)).count();
         let (mut left, mut right) = (count(Side::Left), count(Side::Right));
         let place = |&(panel, side): &(Panel, Option<Side>)| {
             let side = side.unwrap_or_else(|| {
+                if panel == Panel::Outline {
+                    return Side::Left;
+                }
                 let goes_left = total % 2 == 1 && left < right;
                 *(if goes_left { &mut left } else { &mut right }) += 1;
                 if goes_left { Side::Left } else { Side::Right }
             });
             (panel, side)
         };
-        awake().map(place).collect()
+        let mut sides: Vec<_> = awake().map(place).collect();
+        if self.is_outline_with_tree() {
+            let tree = sides.iter().find(|(panel, _)| *panel == Panel::Tree);
+            let side = tree.map_or(Side::Left, |(_, side)| *side);
+            let own = sides.iter_mut().filter(|(own, _)| *own == Panel::Outline);
+            own.for_each(|own| own.1 = side);
+        }
+        sides
+    }
+
+    /// The outline shares the column of the tree, below it.
+    pub fn is_outline_with_tree(&self) -> bool {
+        self.0.contains(&(Panel::Outline, None))
     }
 
     /// Trades places with the neighbor, to the edge or to the middle.
@@ -260,10 +276,12 @@ fn the_middle_goes_right_when_even_and_balances_when_odd() {
     let without_ai = all.with(Module::Ai, false);
     assert_eq!(side(&places, without_ai, Panel::Pdf), Some(Side::Right));
     assert_eq!(side(&places, without_ai, Panel::Chat), None);
-    // With the tree at the right, the PDF balances.
+    // With the tree at the right, the PDF balances and the outline goes along.
+    assert_eq!(side(&places, all, Panel::Outline), Some(Side::Left));
     let mut places = places;
     places.0[0].1 = Some(Side::Right);
     assert_eq!(side(&places, without_ai, Panel::Pdf), Some(Side::Left));
+    assert_eq!(side(&places, all, Panel::Outline), Some(Side::Right));
     assert_eq!(side(&places, all, Panel::Pdf), Some(Side::Right));
 }
 

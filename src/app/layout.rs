@@ -225,6 +225,18 @@ impl Texterm {
             .collect()
     }
 
+    /// The outline leaves the list when it goes below the tree, in the same column. Says
+    /// whether it does.
+    fn take_outline(&self, docks: &mut Vec<(Panel, Side)>) -> bool {
+        let is_column = |(panel, side): &(Panel, Side)| *panel == Panel::Tree && !side.is_row();
+        if !self.config.panels.is_outline_with_tree() || !docks.iter().any(is_column) {
+            return false;
+        }
+        let before = docks.len();
+        docks.retain(|(panel, _)| *panel != Panel::Outline);
+        docks.len() < before
+    }
+
     /// Lays out and paints all the panels.
     pub(super) fn workspace(&mut self, ui: &mut Ui, ctx: &Context, show_menu: bool) {
         let background =
@@ -265,7 +277,8 @@ impl Texterm {
                 // The status line of the TUI stays below the text, beside the columns.
                 let is_command = self.vim.mode == VimMode::Command;
                 let has_status = !has_shell && (seen.show_status_bar || is_command);
-                let docks = self.docks();
+                let mut docks = self.docks();
+                let is_shared = self.take_outline(&mut docks);
                 let first_row = docks.iter().position(|(_, side)| side.is_row());
                 let first_row = first_row.unwrap_or(docks.len());
                 let mut dropup_open = false;
@@ -292,6 +305,9 @@ impl Texterm {
                         &docks[index + 1..],
                     );
                     match split.pane {
+                        Panel::Tree if is_shared => {
+                            self.tree_and_outline(ui, ctx, &mut panes, split)
+                        }
                         Panel::Tree => self.tree_panel(ui, ctx, &mut panes, split),
                         Panel::Outline => self.outline_panel(ui, ctx, &mut panes, split),
                         Panel::Chat => self.chat_panel(ui, ctx, &mut panes, split),
@@ -378,6 +394,28 @@ impl Texterm {
                 self.split_drag = Some(drag);
             }
         }
+    }
+
+    /// The tree above and the outline below. The divider of the column belongs to the tree,
+    /// and the one between the two to the outline.
+    fn tree_and_outline(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {
+        let column = match split.side {
+            Side::Left => egui::Panel::left("tree_column"),
+            _ => egui::Panel::right("tree_column"),
+        };
+        let column = column.resizable(false).show_separator_line(false);
+        let column = column.exact_size(split.size).frame(UiFrame::NONE);
+        column.show(ui, |ui| {
+            let bounds = ui.available_rect_before_wrap();
+            let place = (Panel::Outline, Side::Bottom);
+            let low = Divider::new(place, bounds, &self.config, self.project.splits, &[]);
+            self.outline_panel(ui, ctx, panes, low);
+            let mut rest = split;
+            (rest.side, rest.size) = (Side::Top, ui.available_height());
+            self.tree_panel(ui, ctx, panes, rest);
+        });
+        panes.dividers.retain(|own| own.pane != Panel::Tree);
+        panes.dividers.push(split);
     }
 
     fn tree_panel(&mut self, ui: &mut Ui, ctx: &Context, panes: &mut Panes, split: Divider) {

@@ -25,7 +25,7 @@ fn limits(panel: Panel, is_row: bool, space: f32, c: &Config) -> [f32; 3] {
         (Panel::Tree, false) => [c.project_tree_width, 160., 560.],
         (Panel::Tree, true) => [180., 90., most],
         (Panel::Outline, false) => [230., 140., 480.],
-        (Panel::Outline, true) => [180., 90., most],
+        (Panel::Outline, true) => [space * 0.4, 90., most],
         // The windows of the room take a part of the width.
         (Panel::Chat, false) if super::styles::active(c).blocks() => [244., 216., f32::INFINITY],
         (Panel::Pdf, false) if super::styles::active(c).blocks() => [space * 0.55, 136., most],
