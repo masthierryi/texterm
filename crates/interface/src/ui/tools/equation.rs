@@ -77,8 +77,23 @@ pub struct Equation {
 }
 
 impl Equation {
+    /// What cannot be read enters as it is, for the person to fix.
     pub fn open(selection: &str, format: Format) -> Self {
+        Self::read(selection, format).unwrap_or_else(|| Self {
+            format,
+            latex: selection.trim().to_owned(),
+            place: Place::Display,
+            label: String::new(),
+            query: String::new(),
+        })
+    }
+
+    /// `None` when a formula of Typst has something this window would lose.
+    pub(super) fn read(selection: &str, format: Format) -> Option<Self> {
         let selection = selection.trim();
+        if format == Format::Typst && selection.starts_with('$') {
+            return Self::read_typst(selection);
+        }
         let mut place = match format {
             Format::Latex => Place::Numbered,
             _ => Place::Display,
@@ -100,21 +115,58 @@ impl Equation {
                 break;
             }
         }
+        if format == Format::Markdown
+            && let Some(inner) = latex.strip_prefix("\\begin{aligned}")
+            && let Some(inner) = inner.strip_suffix("\\end{aligned}")
+        {
+            (latex, place) = (inner.trim(), Place::Aligned);
+        }
         let mut label = String::new();
         let mut latex = latex.to_owned();
-        if let Some(start) = latex.find("\\label{")
+        if format == Format::Latex
+            && let Some(start) = latex.find("\\label{")
             && let Some(end) = latex[start..].find('}')
         {
             label = latex[start + 7..start + end].to_owned();
             latex.replace_range(start..start + end + 1, "");
         }
-        Self {
+        Some(Self {
             format,
             latex: latex.trim().to_owned(),
             place,
             label,
             query: String::new(),
+        })
+    }
+
+    /// `$ x $ <label>`: the spaces inside the marks put the formula in a line of its own.
+    fn read_typst(text: &str) -> Option<Self> {
+        let (text, label) = match text.strip_suffix('>') {
+            Some(text) => text.rsplit_once('<')?,
+            None => (text, ""),
+        };
+        let inside = text.trim_end().strip_prefix('$')?.strip_suffix('$')?;
+        let is_display =
+            inside.starts_with(char::is_whitespace) && inside.ends_with(char::is_whitespace);
+        let mut latex = crate::typst_math::to_latex(inside)?;
+        let mut place = match (is_display, label) {
+            (false, _) => Place::Inline,
+            (true, "") => Place::Display,
+            (true, _) => Place::Numbered,
+        };
+        if is_display
+            && let Some(inner) = latex.strip_prefix("\\begin{aligned}")
+            && let Some(inner) = inner.strip_suffix("\\end{aligned}")
+        {
+            (latex, place) = (inner.trim().to_owned(), Place::Aligned);
         }
+        Some(Self {
+            format: Format::Typst,
+            latex,
+            place,
+            label: label.to_owned(),
+            query: String::new(),
+        })
     }
 
     pub(super) fn insertion(&self) -> Insertion {
@@ -171,11 +223,15 @@ impl Equation {
             _ => self.latex.clone(),
         };
         let math = crate::typst_math::from_latex(&latex);
-        match (self.place, self.label.trim()) {
-            (Place::Inline, _) => format!("${}$", math.replace("\\\n", "\\ ")),
-            (Place::Aligned, _) => format!("$ {} $", math.replace('\n', "\n  ")),
-            (Place::Numbered, label) if !label.is_empty() => format!("$ {math} $ <{label}>"),
-            _ => format!("$ {math} $"),
+        let label = match self.label.trim() {
+            "" => String::new(),
+            label => format!(" <{label}>"),
+        };
+        match self.place {
+            Place::Inline => format!("${}$", math.replace("\\\n", "\\ ")),
+            Place::Aligned => format!("$ {} ${label}", math.replace('\n', "\n  ")),
+            Place::Numbered => format!("$ {math} ${label}"),
+            Place::Display => format!("$ {math} $"),
         }
     }
 }
@@ -313,7 +369,6 @@ impl Panel for Equation {
                 }
                 let has_label = match self.format {
                     Format::Markdown => false,
-                    Format::Typst => self.place == Place::Numbered,
                     _ => matches!(self.place, Place::Numbered | Place::Aligned),
                 };
                 if has_label {
@@ -380,10 +435,38 @@ mod tests {
     }
 
     #[test]
+    fn equations_of_typst_and_markdown_return_the_same() {
+        for (format, text) in [
+            (Format::Typst, "$x^2$"),
+            (Format::Typst, "$ frac(a, 2) $"),
+            (Format::Typst, "$ frac(a, 2) $ <eq:ação>"),
+            (Format::Typst, "$ a & = b \\\n  c & = d $ <eq:ação>"),
+            (Format::Markdown, "$x^2$"),
+            (Format::Markdown, "$$\nx \\label{a} 🙂\n$$"),
+            (
+                Format::Markdown,
+                "$$\n\\begin{aligned}\na &= b\n\\end{aligned}\n$$",
+            ),
+            (
+                Format::Latex,
+                "\\[\n\\begin{aligned}\na\n\\end{aligned}\n\\]",
+            ),
+        ] {
+            assert_eq!(Equation::open(text, format).insertion().text, text);
+        }
+        assert!(Equation::read("$ #x $", Format::Typst).is_none());
+    }
+
+    #[test]
     fn equations_of_typst_and_markdown() {
         let text = |place, format| {
             let mut equation = Equation::open("a &= \\frac{1}{2} \\\\ b &= c", format);
-            (equation.place, equation.label) = (place, "eq:ação".into());
+            let label = if place == Place::Aligned {
+                ""
+            } else {
+                "eq:ação"
+            };
+            (equation.place, equation.label) = (place, label.into());
             equation.insertion().text
         };
         let aligned = text(Place::Aligned, Format::Typst);

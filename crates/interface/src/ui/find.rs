@@ -2,9 +2,12 @@
 //!
 //! The idea: the occurrences are found once for each text and each search and stay in a
 //! list; walking between them and painting the visible ones is reading the list.
-//! Replacing all is a single edit. In: what is searched, with or without a regular
-//! expression. Out: the selection.
-use super::widgets;
+//! Replacing all is a single edit. In: what is searched, and whether case and accents
+//! count (`matching.rs`). Out: the selection.
+use super::{
+    matching::{self, Exact},
+    widgets,
+};
 use crate::{config::Config, editor::buffer::DocumentBuffer, i18n::Strings};
 use egui::{Id, Key, Modifiers, Ui};
 use std::ops::Range;
@@ -17,35 +20,13 @@ pub struct Find {
     starts_replacing: bool,
     /// All the places where the text was found, in characters.
     matches: Vec<Range<usize>>,
-    searched: Option<(ropey::Rope, String)>,
-}
-
-/// Lower case also finds upper case. An upper case letter makes the search exact.
-fn find_all(text: &ropey::Rope, query: &str) -> Vec<Range<usize>> {
-    let is_exact = query.chars().any(char::is_uppercase);
-    let fold = |c: char| match is_exact {
-        true => c,
-        false => c.to_lowercase().next().unwrap_or(c),
-    };
-    let query: Vec<char> = query.chars().map(fold).collect();
-    let text: Vec<char> = text.chars().map(fold).collect();
-    let mut found = Vec::new();
-    let mut at = 0;
-    while !query.is_empty() && at + query.len() <= text.len() {
-        if text[at..].starts_with(&query) {
-            found.push(at..at + query.len());
-            at += query.len();
-        } else {
-            at += 1;
-        }
-    }
-    found
+    searched: Option<(ropey::Rope, String, Exact)>,
 }
 
 impl Find {
     /// Walks to the next place without opening the bar.
-    pub fn step(&mut self, b: &mut DocumentBuffer, back: bool) -> bool {
-        self.search(b);
+    pub fn step(&mut self, b: &mut DocumentBuffer, back: bool, exact: Exact) -> bool {
+        self.search(b, exact);
         let from = if back {
             b.selected().start
         } else {
@@ -96,14 +77,13 @@ impl Find {
         &self.matches[first..last.max(first)]
     }
 
-    fn search(&mut self, b: &DocumentBuffer) {
-        let is_known = self
-            .searched
-            .as_ref()
-            .is_some_and(|(text, query)| text.is_instance(b.rope()) && *query == self.query);
+    fn search(&mut self, b: &DocumentBuffer, exact: Exact) {
+        let is_known = self.searched.as_ref().is_some_and(|(text, query, how)| {
+            text.is_instance(b.rope()) && *query == self.query && *how == exact
+        });
         if !is_known {
-            self.matches = find_all(b.rope(), &self.query);
-            self.searched = Some((b.rope().clone(), self.query.clone()));
+            self.matches = exact.find_all(b.rope(), &self.query);
+            self.searched = Some((b.rope().clone(), self.query.clone(), exact));
         }
     }
 
@@ -134,7 +114,7 @@ impl Find {
         b: &mut DocumentBuffer,
         s: &Strings,
         reveal: &mut bool,
-        c: &Config,
+        c: &mut Config,
     ) -> bool {
         let mut close = false;
         ui.horizontal_wrapped(|ui| {
@@ -148,7 +128,9 @@ impl Find {
                 query.request_focus();
                 self.focused = true;
             }
-            self.search(b);
+            let is_other = matching::toggles(ui, c);
+            let exact = Exact::of(c);
+            self.search(b, exact);
             let current = self.matches.iter().position(|m| *m == b.selected());
             let count = match (self.query.is_empty(), current) {
                 (true, _) => String::new(),
@@ -189,12 +171,12 @@ impl Find {
                     b.replace(0..b.len(), &text);
                 }
                 *reveal = true;
-            } else if previous || next || replace || query.changed() {
+            } else if previous || next || replace || query.changed() || is_other {
                 if replace && current.is_some() {
                     b.replace(b.selected(), &self.replacement);
-                    self.search(b);
+                    self.search(b, exact);
                 }
-                let from = if previous || query.changed() {
+                let from = if previous || query.changed() || is_other {
                     // While typing, the search stays where it started.
                     b.selected().start
                 } else {
@@ -211,15 +193,21 @@ impl Find {
 }
 
 #[test]
-fn finds_in_both_directions_whatever_the_case() {
+fn finds_in_both_directions() {
     use crate::editor::buffer::BufferKind;
+    let config = Config::default();
+    assert!(config.search_match_case && config.search_match_accents);
+    let any_case = Exact {
+        case: false,
+        accents: true,
+    };
     let text = "Ação 🙂 ação\nAÇÃO acao";
     let mut buffer = DocumentBuffer::new(None, BufferKind::Document, text);
     let mut find = Find {
         query: "ação".into(),
         ..Default::default()
     };
-    find.search(&buffer);
+    find.search(&buffer, any_case);
     assert_eq!(find.matches, [0..4, 7..11, 12..16]);
     let near = find.matches_in(5..12);
     assert_eq!((near.len(), near.first()), (1, Some(&(7..11))));
@@ -228,7 +216,7 @@ fn finds_in_both_directions_whatever_the_case() {
     assert!(find.go(&mut buffer, 0, true));
     assert_eq!(buffer.selected(), 12..16);
     find.query = "Ação".into();
-    find.search(&buffer);
+    find.search(&buffer, Exact::of(&config));
     assert_eq!((find.matches.len(), find.matches[0].clone()), (1, 0..4));
     assert_eq!(Find::open(&buffer).query, "AÇÃO");
 }

@@ -224,7 +224,12 @@ impl Texterm {
             }
             if let Some(finder) = &mut self.finder {
                 let has_folder = self.project.project_root.is_some();
-                if let Some(goal) = finder.show(ctx, &self.config, &self.strings, has_folder) {
+                let mut config = self.config.clone();
+                let goal = finder.show(ctx, &mut config, &self.strings, has_folder);
+                if config != self.config {
+                    self.persist(config, ctx);
+                }
+                if let Some(goal) = goal {
                     self.finder = None;
                     self.focus_editor = true;
                     if let Some(goal) = goal {

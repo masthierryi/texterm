@@ -8,6 +8,7 @@
 //! In: `Config`. Out: the draft and a `SettingsAction`.
 mod layout_page;
 mod modules_page;
+mod synonyms;
 #[cfg(test)]
 mod tests;
 
@@ -89,7 +90,7 @@ fn visible(ui: &mut Ui, label: &str) -> bool {
     }
     let hit = [label, tr(label)]
         .iter()
-        .any(|text| text.to_lowercase().contains(&q));
+        .any(|text| synonyms::finds(&q, text));
     if hit && let Some(title) = ui.data_mut(|d| d.remove_temp::<String>(Id::new(PENDING))) {
         heading(ui, &title);
     }
@@ -113,7 +114,7 @@ fn card(ui: &mut Ui, c: &Config, title: &str, body: impl FnOnce(&mut Ui)) {
     if !query(ui).is_empty() {
         let matched = [title, tr(title)]
             .iter()
-            .any(|text| text.to_lowercase().contains(&query(ui)));
+            .any(|text| super::finder::plain(text).contains(&query(ui)));
         if matched {
             // A section title that matches shows the whole section.
             heading(ui, title);
@@ -2045,7 +2046,8 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
     }
 }
 
-/// The search field at the top of the column. Gives back what is searched, in lower case.
+/// The search field at the top of the column. Gives back what is searched, in lower case
+/// and without accents.
 fn search_field(ui: &mut Ui, s: &Strings) -> String {
     let id = Id::new("settings_search_text");
     let mut search = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_default();
@@ -2056,7 +2058,7 @@ fn search_field(ui: &mut Ui, s: &Strings) -> String {
             .margin(egui::vec2(10., 6.))
             .desired_width(f32::INFINITY),
     );
-    let q = search.trim().to_lowercase();
+    let q = super::finder::plain(search.trim());
     ui.data_mut(|d| {
         d.insert_temp(id, search);
         d.insert_temp(Id::new(QUERY), q.clone());

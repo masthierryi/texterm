@@ -25,6 +25,8 @@ pub(super) struct Cell {
     pub fill: Option<usize>,
     pub columns: usize,
     pub rows: usize,
+    /// Arguments of `table.cell` in Typst that the window does not show.
+    pub options: Vec<String>,
 }
 impl Default for Cell {
     fn default() -> Self {
@@ -34,8 +36,23 @@ impl Default for Cell {
             fill: None,
             columns: 1,
             rows: 1,
+            options: vec![],
         }
     }
+}
+
+/// What a table of Typst says that the window does not show, to be written again. Each
+/// one is worth while what it is about does not change.
+#[derive(Default)]
+pub(super) struct Kept {
+    /// For how many columns and which width.
+    pub columns: Option<(usize, Width, String)>,
+    pub align: String,
+    /// The columns that `align` gave.
+    pub aligned: Vec<char>,
+    pub stroke: String,
+    pub arguments: Vec<String>,
+    pub figure: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -84,6 +101,7 @@ pub struct Table {
     pub(super) is_caption_below: bool,
     pub(super) caption: String,
     pub(super) label: String,
+    pub(super) kept: Kept,
     /// Where the selection started and where it is now: row, column.
     pub(super) selected: [(usize, usize); 2],
     pub(super) typing: Option<super::grid::Typing>,
@@ -119,6 +137,7 @@ impl Table {
             is_caption_below: false,
             caption: String::new(),
             label: String::new(),
+            kept: Kept::default(),
             selected: [(0, 0); 2],
             typing: None,
             held: None,
@@ -1106,6 +1125,36 @@ mod tests {
         }
     }
 
+    /// The table around a byte, when the window opens it.
+    fn table_around(text: &str, at: usize, format: Format) -> Option<Range<usize>> {
+        use super::super::reopen::{Found, reopen};
+        match reopen(
+            crate::editor::keymap::Tool::Table,
+            text,
+            at..at,
+            format,
+            true,
+        ) {
+            Found::Piece(_, range) => Some(range),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn a_typst_table_written_by_hand_keeps_what_the_window_does_not_show() {
+        let text = "#figure(\n  table(\n    columns: (auto, 2fr),\n    align: (left, center + horizon),\n    stroke: 0.5pt + gray,\n    inset: 8pt,\n    fill: (_, y) => if y == 0 { gray },\n    table.header([*Ação*], [*🙂*]),\n    [a], table.cell(fill: rgb(\"#eee\"), align: right)[$x, y$],\n  ),\n  caption: [Marés],\n  placement: auto,\n) <tab:a>";
+        assert_eq!(Table::open(text, Format::Typst).insertion().text, text);
+        // Both ways of writing a header, and a formula as a cell.
+        let text = "#table(columns: 2, table.header[A][B], $x$, [b])";
+        let table = Table::open(text, Format::Typst);
+        assert_eq!((table.has_header, table.cells.len()), (true, 2));
+        assert_eq!(table.cells[1][0].text, "$x$");
+        // A column more, and the widths of before no longer apply.
+        let mut table = Table::open("#table(columns: (auto, 2fr), [a], [b])", Format::Typst);
+        table.insert_column(1);
+        assert!(table.insertion().text.contains("columns: (1fr, 1fr, 1fr)"));
+    }
+
     #[test]
     fn typst_tables_write_and_read_back() {
         for table in samples(Format::Typst) {
@@ -1118,17 +1167,14 @@ mod tests {
             let start = document.find("#figure").unwrap();
             for word in ["columns", "Soure", "Marés do", "<tab"] {
                 let at = document.find(word).unwrap();
-                let found = super::super::table_around(&document, at, Format::Typst);
+                let found = table_around(&document, at, Format::Typst);
                 assert_eq!(found, Some(start..start + text.len()), "{word}");
             }
-            assert_eq!(
-                super::super::table_around(&document, 3, Format::Typst),
-                None
-            );
+            assert_eq!(table_around(&document, 3, Format::Typst), None);
         }
         // Code that generates cells cannot be opened, and stays as it is.
         let text = "#table(columns: 2, ..rows.map(r => [#r]))";
-        assert_eq!(super::super::table_around(text, 9, Format::Typst), None);
+        assert_eq!(table_around(text, 9, Format::Typst), None);
         let table = Table::open(
             "#table(columns: (auto, 1fr) , [a (b], [\"c], table.cell(rowspan: 2)[x], [y], [z])",
             Format::Typst,
@@ -1154,7 +1200,7 @@ mod tests {
         assert_eq!(Table::open(&written, Format::Markdown).cells, table.cells);
         let document = format!("Texto.\n\n{written}\n\nOutro.");
         let at = document.find("Belém").unwrap();
-        let found = super::super::table_around(&document, at, Format::Markdown).unwrap();
+        let found = table_around(&document, at, Format::Markdown).unwrap();
         assert_eq!(&document[found], written);
     }
 

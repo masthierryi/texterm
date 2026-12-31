@@ -101,6 +101,9 @@ drawing_program = "" # opens the drawing at the cursor; empty: the program of th
 tikz_externalize = false
 show_problems_panel = false
 word_wrap = false
+# In Ctrl+F and Ctrl+P: false makes "a" find "A" and "á".
+search_match_case = true
+search_match_accents = true
 # Visual guide only. Position is measured in editor columns and width in pixels.
 show_column_guide = false
 column_guide_position = 80
@@ -420,6 +423,8 @@ pub struct Config {
     pub history_max_unpinned: usize,
     pub show_problems_panel: bool,
     pub word_wrap: bool,
+    pub search_match_case: bool,
+    pub search_match_accents: bool,
     pub show_column_guide: bool,
     pub column_guide_position: usize,
     pub column_guide_width: f32,

@@ -79,11 +79,37 @@ $0''' },
 	\label{fig:${4:image}}
 \end{figure}$0''' },
     { on = "pac", to = '\usepackage{$1}$0', about = "Load a package", options = "b", when = "text()" },
+    { on = "code", about = "Block of code", options = "b", when = "text()", to = '''
+\begin{verbatim}
+${1:${VISUAL}}
+\end{verbatim}
+$0''' },
+    { on = "quote", about = "Quote with its author", options = "b", when = "text()", to = '''
+\begin{quote}
+	${2:${VISUAL}} --- ${1:Author}
+\end{quote}
+$0''' },
+    { on = "bib", about = "Bibliography", options = "b", when = "text()", to = '''
+\bibliographystyle{${2:plain}}
+\bibliography{${1:references}}
+$0''' },
+    { on = "head", about = "Page, text and language", options = "b", when = "text()", to = '''
+\documentclass[${1:12pt}, a4paper]{${2:article}}
+\usepackage[${3:brazilian}]{babel}
+
+\begin{document}
+$0
+\end{document}''' },
+    { on = "toc", about = "Contents", options = "b", when = "text()", to = '''
+\tableofcontents
+$0''' },
 ]
 "Text Formatting" = [
     { on = "tt", to = '\texttt{${1:${VISUAL}}}$0', about = "Monospaced text", options = "w", when = "text()" },
     { on = "bf", to = '\textbf{${1:${VISUAL}}}$0', about = "Bold text", options = "w", when = "text()" },
     { on = "it", to = '\textit{${1:${VISUAL}}}$0', about = "Italic text", options = "w", when = "text()" },
+    { on = "link", to = '\href{${2:https://}}{${1:${VISUAL}}}$0', about = "Link", options = "i", when = "text()" },
+    { on = "fn", to = '\footnote{${1:${VISUAL}}}$0', about = "Footnote", options = "i", when = "text()" },
 ]
 "Calculus & Operators" = [
     { on = "//", to = '\frac{${1:${VISUAL}}}{$2}$0', about = "Fraction", options = "iA", when = "math() and not comment()" },
@@ -197,6 +223,87 @@ $0''' },
     { on = "bib", about = "Bibliography", options = "b", to = '''
 #bibliography("${1:references.bib}")
 $0''' },
+    { on = "beg", about = "Named environment", options = "b", when = "!math()", to = '''
+#${1:block}[
+	${2:${VISUAL}}
+]$0''' },
+    { on = "sec", about = "Insert a section", options = "b", when = "!math()", to = '''
+= ${1:Title}
+$0''' },
+    { on = "ssec", about = "Insert a subsection", options = "b", when = "!math()", to = '''
+== ${1:Title}
+$0''' },
+    { on = "sssec", about = "Insert a subsubsection", options = "b", when = "!math()", to = '''
+=== ${1:Title}
+$0''' },
+    { on = "enum", to = "+ $0", about = "Numbered list", options = "b", when = "!math()" },
+    { on = "item", to = "- $0", about = "Bulleted list", options = "b", when = "!math()" },
+    { on = "desc", to = "/ $1: $0", about = "Description list", options = "b", when = "!math()" },
+    { on = "ali", about = "Aligned equations", options = "b", when = "!math()", to = '''
+$ $1 &= $2 \
+  &= $3 $
+$0''' },
+    { on = "eq", about = "Numbered equation", options = "b", when = "!math()", to = '''
+$ $1 $ <eq:${2:name}>
+$0''' },
+    { on = "img", about = "Image with editable label", options = "b", when = "!math()", to = '''
+#figure(
+	image("${1:image.png}", width: ${2:80%}),
+	caption: [${3:Caption}],
+) <fig:${4:name}>
+$0''' },
+    { on = "pac", to = '#import "@preview/${1:name}:${2:0.1.0}": *$0', about = "Load a package", options = "b", when = "!math()" },
+]
+"Text Formatting" = [
+    { on = "tt", to = "`${1:${VISUAL}}`$0", about = "Monospaced text", options = "w", when = "!math()" },
+    { on = "bf", to = "*${1:${VISUAL}}*$0", about = "Bold text", options = "w", when = "!math()" },
+    { on = "it", to = "_${1:${VISUAL}}_$0", about = "Italic text", options = "w", when = "!math()" },
+    { on = "link", to = '#link("${2:https://}")[${1:${VISUAL}}]$0', about = "Link", options = "i", when = "!math()" },
+]
+# The ones of a formula wait for Tab here: Typst has words such as `integral` and `hat`, and
+# expanding in the middle of them would get in the way.
+"Calculus & Operators" = [
+    { on = "ff", to = "frac($1, $2)$0", about = "Fraction with Tab", options = "w", when = "math()" },
+    { on = "sq", to = "sqrt(${1:${VISUAL}})$0", about = "Square root", options = "w", when = "math()" },
+    { on = "iff", to = "<=> ", about = "If and only if", options = "w", when = "math()" },
+    { on = "lim", to = "lim_(${1:n} -> ${2:oo}) $0", about = "Limit", options = "w", when = "math()" },
+    { on = "sum", to = "sum_(${1:i=1})^${2:oo} $0", about = "Sum", options = "w", when = "math()" },
+    { on = "prod", to = "product_(${1:i=1})^${2:oo} $0", about = "Product", options = "w", when = "math()" },
+    { on = "int", to = "integral $1 dif ${2:x}$0", about = "Integral", options = "w", when = "math()" },
+    { on = "dint", to = "integral_(${1:a})^(${2:b}) $3 dif ${4:x}$0", about = "Definite integral", options = "w", when = "math()" },
+    { on = "part", to = "frac(partial $1, partial $2)$0", about = "Partial derivative", options = "w", when = "math()" },
+    { on = "ooo", to = "oo", about = "Infinity", options = "w", when = "math()" },
+    { on = "xx", to = "times ", about = "Multiplication", options = "w", when = "math()" },
+    { on = "nabl", to = "nabla ", about = "Gradient", options = "w", when = "math()" },
+]
+"Powers & Subscripts" = [
+    { on = "sr", to = "^2", about = "Square", options = "i", when = "math()" },
+    { on = "cb", to = "^3", about = "Cube", options = "i", when = "math()" },
+    { on = "invs", to = "^(-1)", about = "Inverse", options = "i", when = "math()" },
+    { on = "td", to = "^($1)$0", about = "Exponent", options = "i", when = "math()" },
+]
+"Sets & Logic" = [
+    { on = "cc", to = "subset ", about = "Subset", options = "w", when = "math()" },
+    { on = "notin", to = "in.not ", about = "Not an element of", options = "w", when = "math()" },
+    { on = "inn", to = "in ", about = "Element of", options = "w", when = "math()" },
+    { on = "UU", to = "union ", about = "Union", options = "w", when = "math()" },
+    { on = "Nn", to = "∩ ", about = "Intersection", options = "w", when = "math()" },
+    { on = "OO", to = "emptyset", about = "Empty set", options = "w", when = "math()" },
+    { on = "set", to = "{$1}$0", about = "Set braces", options = "w", when = "math()" },
+]
+"Accents & Fonts" = [
+    { on = "mcal", to = "cal($1)$0", about = "Calligraphic letters", options = "w", when = "math()" },
+    { on = "mbb", to = "bb($1)$0", about = "Blackboard bold letters", options = "w", when = "math()" },
+    { on = "bar", to = "overline($1)$0", about = "Overline accent", options = "w", when = "math()" },
+    { on = "hat", to = "hat($1)$0", about = "Hat accent", options = "w", when = "math()" },
+    { on = "vec", to = "arrow($1)$0", about = "Vector accent", options = "w", when = "math()" },
+    { on = "dot", to = "dot($1)$0", about = "Dot accent", options = "w", when = "math()" },
+    { on = "ddot", to = "dot.double($1)$0", about = "Double dot accent", options = "w", when = "math()" },
+]
+Matrices = [
+    { on = "pmat", to = 'mat(delim: "(", $1)$0', about = "Parenthesized matrix", options = "w", when = "math()" },
+    { on = "bmat", to = 'mat(delim: "[", $1)$0', about = "Bracketed matrix", options = "w", when = "math()" },
+    { on = "case", to = "cases($1)$0", about = "Piecewise cases", options = "w", when = "math()" },
 ]
 Document = [
     { on = "head", about = "Page, text and language", options = "b", to = '''
@@ -234,6 +341,55 @@ ${2:${VISUAL}}
 ```
 $0''' },
     { on = "todo", to = "- [ ] $0", about = "Task", options = "b", when = "!math()" },
+    { on = "beg", about = "Named environment", options = "b", when = "!math()", to = '''
+::: ${1:name}
+${2:${VISUAL}}
+:::
+$0''' },
+    { on = "sec", about = "Insert a section", options = "b", when = "!math()", to = '''
+# ${1:Title}
+$0''' },
+    { on = "ssec", about = "Insert a subsection", options = "b", when = "!math()", to = '''
+## ${1:Title}
+$0''' },
+    { on = "sssec", about = "Insert a subsubsection", options = "b", when = "!math()", to = '''
+### ${1:Title}
+$0''' },
+    { on = "enum", to = "1. $0", about = "Numbered list", options = "b", when = "!math()" },
+    { on = "item", to = "- $0", about = "Bulleted list", options = "b", when = "!math()" },
+    { on = "desc", about = "Description list", options = "b", when = "!math()", to = '''
+$1
+:   $0''' },
+    { on = "ali", about = "Aligned equations", options = "b", when = "!math()", to = '''
+$$
+\begin{aligned}
+$1 &= $2
+\end{aligned}
+$$
+$0''' },
+    { on = "eq", about = "Display math", options = "b", when = "!math()", to = '''
+$$
+$1
+$$
+$0''' },
+    { on = "img", about = "Picture", options = "b", when = "!math()", to = '''
+![${1:Caption}](${2:image.png}){width=${3:80%}}
+$0''' },
+    { on = "quote", about = "Quote with its author", options = "b", when = "!math()", to = '''
+> ${2:${VISUAL}}
+>
+> --- ${1:Author}
+
+$0''' },
+    { on = "bib", about = "Bibliography", options = "b", when = "!math()", to = '''
+::: {#refs}
+:::
+$0''' },
+]
+"Text Formatting" = [
+    { on = "tt", to = "`${1:${VISUAL}}`$0", about = "Monospaced text", options = "w", when = "!math()" },
+    { on = "bf", to = "**${1:${VISUAL}}**$0", about = "Bold text", options = "w", when = "!math()" },
+    { on = "it", to = "_${1:${VISUAL}}_$0", about = "Italic text", options = "w", when = "!math()" },
 ]
 Document = [
     { on = "head", about = "Header of the document", options = "b", to = '''

@@ -77,6 +77,9 @@ pub(super) fn paint(ui: &Ui, page: &Page<'_>, text: &str) -> f32 {
         };
         job.append(text, leading, format);
         job.wrap.max_width = page.width.unwrap_or(f32::INFINITY);
+        // When not even the first word fits beside the cursor, egui leaves the first row
+        // empty and without height, and the next one would cover the line being written.
+        job.first_row_min_height = row;
         ui.painter().layout_job(job)
     };
     let beside = layout(page.caret.left() - page.left);

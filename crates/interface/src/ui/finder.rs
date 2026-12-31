@@ -3,7 +3,9 @@
 //! `open` gathers everything in a list of `Entry`; the sections and labels arrive later,
 //! from a thread that reads the project. Each key makes the order again (`search`), and
 //! `show` gives back what the person chose (`Goal`), which the program executes. The
-//! first typed sign filters: `>` commands, `#` sections, `@` labels, `:` a line.
+//! first typed sign filters: `>` commands, `#` sections, `@` labels, `:` a line. Case and
+//! accents count in what the person wrote (`matching.rs`), never in commands and settings.
+use super::matching::{self, Exact};
 use crate::{
     config::Config,
     editor::{
@@ -22,7 +24,6 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc::Receiver,
 };
-use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 /// The most lines drawn. Typing one more letter is better than scrolling beyond them.
 const SHOWN: usize = 60;
@@ -42,8 +43,8 @@ struct Entry {
     /// `>`, `#` or `@`; the files do not have one.
     filter: Option<char>,
     text: String,
-    /// What the search compares: lower case, without accents.
-    plain: String,
+    /// What the search compares.
+    folded: String,
     detail: String,
     goal: Goal,
 }
@@ -52,10 +53,18 @@ impl Entry {
     fn new(filter: Option<char>, text: String, detail: String, goal: Goal) -> Self {
         Self {
             filter,
-            plain: plain(&text),
+            folded: String::new(),
             text,
             detail,
             goal,
+        }
+    }
+
+    /// The names of the program are found in any way they are typed.
+    fn exact(&self, exact: Exact) -> Exact {
+        match self.goal {
+            Goal::Command(_) | Goal::Setting(_) | Goal::ChooseFolder => Exact::NOTHING,
+            Goal::File(_) | Goal::Line(..) => exact,
         }
     }
 
@@ -81,8 +90,10 @@ pub struct Finder {
     query: String,
     entries: Vec<Entry>,
     places: Option<Receiver<Vec<Entry>>>,
-    /// The indices of the entries that match, the best first.
-    matches: Vec<usize>,
+    /// The indices of the entries that match, the best first, and whether only the
+    /// initials do.
+    matches: Vec<(usize, bool)>,
+    exact: Exact,
     selected: usize,
     /// The document on the screen, for `:120`.
     current: Option<PathBuf>,
@@ -168,6 +179,7 @@ impl Finder {
             entries,
             places: Some(places),
             matches: vec![],
+            exact: Exact::of(config),
             selected: 0,
             current: buffers[active].path.clone(),
         };
@@ -190,27 +202,37 @@ impl Finder {
             if let Ok(number) = number.trim().parse::<usize>() {
                 let text = tr("Line {}").replace("{}", &number.to_string());
                 let goal = Goal::Line(self.current.clone(), number.max(1) - 1);
-                self.matches.push(self.entries.len());
+                self.matches.push((self.entries.len(), false));
                 self.entries
                     .push(Entry::new(Some(':'), text, String::new(), goal));
             }
             return;
         }
         let filter = query.chars().next().filter(|c| ">#@".contains(*c));
-        let words = plain(query.trim_start_matches(['>', '#', '@']));
-        let words: Vec<_> = words.split_whitespace().collect();
+        let query = query.trim_start_matches(['>', '#', '@']);
+        let (own, others) = (Exact::NOTHING.fold(query), self.exact.fold(query));
+        for entry in &mut self.entries {
+            if entry.folded.is_empty() {
+                entry.folded = entry.exact(self.exact).fold(&entry.text);
+            }
+        }
         let mut found: Vec<_> = self
             .entries
             .iter()
             .enumerate()
             .filter(|(_, entry)| filter.is_none() || entry.filter == filter)
             .filter_map(|(index, entry)| {
-                let scores = words.iter().map(|word| score(&entry.plain, word));
-                Some((scores.sum::<Option<i32>>()?, index))
+                let is_own = entry.exact(self.exact) == Exact::NOTHING;
+                let words = if is_own { &own } else { &others }.split_whitespace();
+                let scores = words.map(|word| score(&entry.folded, word));
+                let scores: Vec<i32> = scores.collect::<Option<_>>()?;
+                let is_similar = scores.iter().any(|score| *score <= SIMILAR);
+                Some((is_similar, scores.iter().sum::<i32>(), index))
             })
             .collect();
-        found.sort_by_key(|&(score, index)| (-score, index));
-        self.matches = found.into_iter().map(|(_, index)| index).collect();
+        found.sort_by_key(|&(is_similar, score, index)| (is_similar, -score, index));
+        let found = found.into_iter();
+        self.matches = found.map(|(similar, _, index)| (index, similar)).collect();
         self.selected = 0;
     }
 
@@ -218,7 +240,7 @@ impl Finder {
     pub fn show(
         &mut self,
         ctx: &egui::Context,
-        c: &Config,
+        c: &mut Config,
         s: &Strings,
         has_folder: bool,
     ) -> Option<Option<Goal>> {
@@ -305,15 +327,22 @@ impl Finder {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.;
-                        for (row, &index) in self.matches.iter().take(SHOWN).enumerate() {
+                        for (row, &(index, is_similar)) in
+                            self.matches.iter().take(SHOWN).enumerate()
+                        {
                             let entry = &self.entries[index];
                             let mark = entry.filter.filter(|_| !has_shell);
                             let mark = mark.map_or(String::new(), |c| format!("{c} "));
                             let label = format!("{mark}{}", entry.text);
                             let background = ui.painter().add(egui::Shape::Noop);
                             let icon = Some(entry.icon());
+                            let mut detail = entry.detail.clone();
+                            if is_similar {
+                                let space = if detail.is_empty() { "" } else { "  " };
+                                detail = format!("{}{space}{detail}", tr("initials"));
+                            }
                             let response =
-                                super::widgets::icon_row(ui, icon, &label, &entry.detail, None);
+                                super::widgets::icon_row(ui, icon, &label, &detail, None);
                             if row == self.selected {
                                 let (fill, radius) = if style.code() {
                                     (palette.selection, 2)
@@ -347,6 +376,11 @@ impl Finder {
                     ui.add_space(8.);
                     let help = egui::RichText::new(&s.finder_filters).small();
                     ui.label(help.color(palette.muted));
+                    if matching::toggles(ui, c) {
+                        self.exact = Exact::of(c);
+                        self.entries.iter_mut().for_each(|e| e.folded.clear());
+                        self.search();
+                    }
                     if !has_folder && super::widgets::tool_text(ui, c, &s.folder).clicked() {
                         goal = Some(Goal::ChooseFolder);
                     }
@@ -362,14 +396,14 @@ impl Finder {
 
 /// `Introdução` becomes `introducao`, and is found with or without the accent.
 pub(super) fn plain(text: &str) -> String {
-    text.nfd()
-        .filter(|c| !is_combining_mark(*c))
-        .flat_map(char::to_lowercase)
-        .collect()
+    Exact::NOTHING.fold(text)
 }
 
-/// Greater is better. A whole piece beats scattered letters, and the beginning of a word
-/// beats the middle.
+/// The best score of initials; a whole piece is always above it.
+const SIMILAR: i32 = 500;
+
+/// Greater is better. A whole piece beats initials (`mt` finds `main.tex`), and the
+/// beginning of a word beats the middle. Letters lost inside other words are no match.
 pub(super) fn score(text: &str, word: &str) -> Option<i32> {
     let shorter_is_better = |base: i32| base - text.len().min(200) as i32;
     if let Some(at) = text.find(word) {
@@ -378,11 +412,15 @@ pub(super) fn score(text: &str, word: &str) -> Option<i32> {
     }
     let mut letters = word.chars().peekable();
     let mut first = None;
+    let (mut is_start, mut is_next) = (true, false);
     for (position, c) in text.chars().enumerate() {
-        if letters.next_if_eq(&c).is_some() {
+        let can_match = is_start || is_next;
+        is_start = !c.is_alphanumeric();
+        is_next = can_match && letters.next_if_eq(&c).is_some();
+        if is_next {
             let span = position - *first.get_or_insert(position);
             if letters.peek().is_none() {
-                return Some(shorter_is_better(500 - span.min(200) as i32));
+                return Some(shorter_is_better(SIMILAR - span.min(200) as i32));
             }
         }
     }
@@ -395,11 +433,19 @@ mod tests {
     use crate::editor::buffer::BufferKind;
 
     #[test]
-    fn whole_words_then_pieces_then_scattered_letters() {
+    fn whole_words_then_pieces_then_initials() {
         let rank = |text, word| score(&plain(text), &plain(word));
         assert!(rank("Resultados", "resul") > rank("Os Resultados finais", "resul"));
         assert!(rank("x resul", "resul") > rank("irresul", "resul"));
-        assert!(rank("irresul", "resul") > rank("rxexsxuxl", "resul"));
+        assert!(rank("irresul", "resul") > rank("rx/ex-sul", "resul"));
+        assert_eq!(rank("rxexsxuxl", "resul"), None);
+        assert!(rank("chapters/main.tex", "cmt").is_some());
+        for path in [
+            "dissertation/figures/arrival-ratio.tex",
+            "dados/minha história.md",
+        ] {
+            assert_eq!(rank(path, "diário"), None, "{path}");
+        }
         assert_eq!(rank("abc", "acb"), None);
         assert!(rank("Introdução 🙂", "introducao").is_some());
         assert!(rank("Introducao", "INTRODUÇÃO").is_some());
@@ -423,13 +469,15 @@ mod tests {
         let s = Strings::default();
         for style in &crate::ui::styles::names() {
             let style = style.as_str();
-            let config = Config {
+            let mut config = Config {
+                search_match_case: false,
+                search_match_accents: false,
                 ui_style: style.into(),
                 ..Default::default()
             };
             let ctx = egui::Context::default();
             let mut finder = Finder::open(&ctx, &config, &s, &keys, &project, &buffers, 0);
-            let frame = |finder: &mut Finder, events| {
+            let mut frame = |finder: &mut Finder, events| {
                 let input = egui::RawInput {
                     events,
                     ..Default::default()
@@ -437,7 +485,7 @@ mod tests {
                 let mut result = None;
                 let mut output = ctx.run_ui(input, |ui| {
                     if ui.ctx().current_pass_index() == 0 {
-                        result = finder.show(ui.ctx(), &config, &s, true);
+                        result = finder.show(ui.ctx(), &mut config, &s, true);
                     }
                 });
                 output.textures_delta.clear();
@@ -468,6 +516,17 @@ mod tests {
             finder.query = "#old".into();
             finder.search();
             assert!(finder.matches.is_empty(), "the open document wins");
+            // Asked to, case and accents count, but never in the names of the program.
+            finder.exact = Exact::of(&Config::default());
+            finder.entries.iter_mut().for_each(|e| e.folded.clear());
+            for (query, count) in [("capitulo", 0), ("capítulo", 1), ("#discussão", 0)] {
+                finder.query = query.into();
+                finder.search();
+                assert_eq!(finder.matches.len(), count, "{query}");
+            }
+            finder.query = "> draft run".into();
+            finder.search();
+            assert!(!finder.matches.is_empty());
         }
     }
 }

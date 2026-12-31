@@ -9,13 +9,16 @@ use crate::{
     bibtex,
     editor::keymap::Tool,
     integrations::{background, mendeley, references::add_to, zotero},
-    latex::{enclosing, has_package, package_position},
+    latex::{has_package, package_position},
     names::Names,
     preview::math::MathCache,
     survey::{Survey, survey},
-    ui::tools::{Answer, Desk, Insertion, Panel},
+    ui::tools::{
+        Answer, Desk, Insertion, Panel,
+        reopen::{Found, reopen},
+    },
 };
-use std::{ops::Range, sync::mpsc::Receiver, time::Instant};
+use std::{sync::mpsc::Receiver, time::Instant};
 
 pub(super) struct Tools {
     pub panel: Option<Box<dyn Panel>>,
@@ -178,23 +181,30 @@ impl Texterm {
             BufferKind::Document => buffer.format(),
             _ => Format::Latex,
         };
-        // With nothing selected, the table or the formula around the cursor opens.
-        if buffer.selected().is_empty() && matches!(tool, Tool::Table | Tool::Equation) {
+        // The table, the matrix or the formula that is already there opens again.
+        let mut tool = tool;
+        if matches!(tool, Tool::Table | Tool::Equation) {
             let text = buffer.rope().to_string();
-            let at = buffer.rope().char_to_byte(buffer.cursor);
-            let outer = match tool {
-                Tool::Table => ui::tools::table_around(&text, at, format),
-                _ if format != Format::Latex => None,
-                _ => ["equation", "align"]
-                    .iter()
-                    .filter_map(|name| enclosing(&text, at, &[name]))
-                    .max_by_key(Range::len),
-            };
-            if let Some(range) = outer {
-                let to_char = |byte| buffer.rope().byte_to_char(byte);
-                let range = to_char(range.start)..to_char(range.end);
-                buffer.move_to(range.start, false);
-                buffer.move_to(range.end, true);
+            let to_byte = |at| buffer.rope().char_to_byte(at);
+            let selected = buffer.selected();
+            let selected = to_byte(selected.start)..to_byte(selected.end);
+            let has_grid = self.config.has(Module::Tables);
+            match reopen(tool, &text, selected, format, has_grid) {
+                Found::Nothing => {}
+                Found::Unreadable => {
+                    let why = tr(
+                        "The window cannot show this code without losing part of it. Edit it in the text.",
+                    );
+                    self.notices = Some(why.into());
+                    return;
+                }
+                Found::Piece(found, range) => {
+                    let to_char = |byte| buffer.rope().byte_to_char(byte);
+                    let range = to_char(range.start)..to_char(range.end);
+                    buffer.move_to(range.start, false);
+                    buffer.move_to(range.end, true);
+                    tool = found;
+                }
             }
         }
         let selection = match tool {
@@ -271,8 +281,9 @@ impl Texterm {
                 .take_while(|c| matches!(c, ' ' | '\t'))
                 .collect();
             text = text.replace('\n', &format!("{}{indent}", buffer.newline()));
-            // A block has lines of its own.
-            if !before.trim().is_empty() {
+            // A block has lines of its own. A matrix that changes stays in its formula.
+            let is_replaced = insertion.is_math && is_math && !range.is_empty();
+            if !before.trim().is_empty() && !is_replaced {
                 text = format!("{}{indent}{text}", buffer.newline());
             }
         }

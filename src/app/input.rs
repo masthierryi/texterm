@@ -465,7 +465,9 @@ impl Texterm {
             Action::FindNext(back) => {
                 let buffer = &mut self.buffers[self.active];
                 let mut again = ui::Find::again(&self.last_find);
-                if !self.find.as_mut().unwrap_or(&mut again).step(buffer, back) {
+                let exact = ui::matching::Exact::of(&self.config);
+                let find = self.find.as_mut().unwrap_or(&mut again);
+                if !find.step(buffer, back, exact) {
                     self.find = Some(ui::Find::open(buffer));
                 }
             }

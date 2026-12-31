@@ -310,6 +310,23 @@ mod tests {
     }
 
     #[test]
+    fn verbs_in_the_wrong_form_are_told() {
+        let text = "This document targeted of compare the expressiveness two of markup formats:";
+        assert_eq!(proposals(text), ["to compare"]);
+        let text = "The results of the test can used by the team, and the data has been analyze. It should is in the list, and it did not had an effect with regards to the model.";
+        assert_eq!(
+            proposals(text),
+            [
+                "can be used",
+                "been analyzed",
+                "should be",
+                "did not have",
+                "with regard to"
+            ]
+        );
+    }
+
+    #[test]
     fn endings_agree_and_accents_of_latex_count() {
         let text = "Para as várias equa\\c{c}\\~ao do sistema, uma soluções não é mais do que os experimento. \
                     Com isso, em cada equações, as condição de que se trata.";
@@ -329,6 +346,8 @@ mod tests {
             "O modelo é independente do tempo e, para mim, usar a função não é difícil para os alunos.",
             "Chegamos a resultado semelhante com o sistema de El Salvador, por o caso ser de outra ordem.",
             "The fact that that is a unique user of a European one is in its important role for the unit.",
+            "The part two of the book is the use of a set of data, for use in the analysis of compared models.",
+            "All that was done is what the user can do, and the can is in the list of the things to provide.",
             "It is an MRI and a UFO from the U.S. with an x-ray that had had an honest use.",
             "Las leyes de El Salvador son para el que no se opone, y el corazón del que lo pide.",
             // In Portuguese, "a outra" is not an English article.

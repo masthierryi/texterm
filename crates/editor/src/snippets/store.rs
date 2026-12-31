@@ -90,6 +90,7 @@ impl SnippetStore {
     /// Opens the file and starts to watch it.
     pub fn open(path: &Path, ctx: egui::Context) -> io::Result<Self> {
         schema::open(path, 1, |_| DEFAULT.to_owned())?;
+        refresh(path)?;
         import(path, &path.with_extension(""))?;
         let mut store = Self {
             path: Some(path.to_owned()),
@@ -156,6 +157,36 @@ impl SnippetStore {
     ) {
         engine::after_input(&self.definitions, b, session, automatic);
     }
+}
+
+/// How many snippets the program brought until 0.6.1.
+const FIRST: usize = 96;
+
+/// The file belongs to the person. The new snippets of the program only enter one that is
+/// still as the program wrote it: the first ones, all of them, in the same order.
+fn refresh(path: &Path) -> io::Result<()> {
+    let text = fs::read_to_string(path)?;
+    let Ok(own) = read(&text) else {
+        return Ok(());
+    };
+    let shipped = SnippetStore::shipped().definitions;
+    let mut rest = shipped.iter();
+    let is_same = |a: &Definition, b: &Definition| {
+        let key = |d: &Definition| {
+            let flags = (d.automatic, d.boundary, d.line_start);
+            let texts = [&d.category, &d.trigger, &d.body, &d.context, &d.description];
+            (d.format, flags, texts.map(String::clone))
+        };
+        key(a) == key(b)
+    };
+    let is_untouched = own.len() == FIRST && own.iter().all(|d| rest.any(|new| is_same(d, new)));
+    if is_untouched {
+        // What the person may have noted in the comments stays in the copy.
+        fs::copy(path, path.with_extension("toml.bak"))?;
+        let text = crate::i18n::tr_comments(DEFAULT);
+        write_data_file(path, |out| io::Write::write_all(out, text.as_bytes()))?;
+    }
+    Ok(())
 }
 
 /// Takes the files of UltiSnips from the folder to the end of the TOML. The ones equal to
@@ -340,6 +371,68 @@ mod tests {
         let first = store.reference().next().unwrap();
         assert_eq!((first.category, first.result.as_str()), ("ação 🙂", "\\é"));
         assert_eq!(store.reference().last().unwrap().format, Format::Markdown);
+    }
+
+    #[test]
+    fn the_same_triggers_exist_in_every_format() {
+        let store = SnippetStore::shipped();
+        let triggers = |format| -> std::collections::BTreeSet<&str> {
+            let own = store.definitions.iter().filter(|d| d.format == format);
+            // In Markdown a formula uses the ones of LaTeX.
+            let text = own.filter(|d| !d.context.starts_with("math()"));
+            let text = text.filter(|d| d.context != "not comment()");
+            text.map(|d| d.trigger.as_str()).collect()
+        };
+        // Pandoc has neither packages nor a contents in the text, and only Markdown has tasks.
+        let alone = ["pac", "toc", "todo"];
+        let common = |format| {
+            let mut all = triggers(format);
+            all.retain(|name| !alone.contains(name));
+            all
+        };
+        assert_eq!(common(Format::Latex), common(Format::Typst));
+        assert_eq!(common(Format::Latex), common(Format::Markdown));
+        for (path, expected) in [
+            ("a.tex", "\\section{Title}\n"),
+            ("a.typ", "= Title\n"),
+            ("a.md", "# Title\n"),
+        ] {
+            let mut b = DocumentBuffer::new(Some(path.into()), BufferKind::Document, "sec");
+            b.move_to(3, false);
+            assert!(store.expand(&mut b, false).is_some(), "{path}");
+            assert_eq!(b.rope().to_string(), expected);
+        }
+        // In a formula of Typst, only Tab expands: `integral` can be typed.
+        let math = store.definitions.iter();
+        let mut math = math.filter(|d| d.format == Format::Typst && d.context == "math()");
+        assert!(math.all(|d| !d.automatic));
+    }
+
+    #[test]
+    fn only_an_untouched_file_receives_the_new_snippets() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("snippets.toml");
+        // The file of 0.6.1, with the line indentation it had.
+        let old = include_str!("../../tests/snippets_0_6_1.toml");
+        fs::write(&path, old).unwrap();
+        refresh(&path).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            crate::i18n::tr_comments(DEFAULT)
+        );
+        assert_eq!(
+            fs::read_to_string(root.path().join("snippets.toml.bak")).unwrap(),
+            old
+        );
+        for edited in [
+            old.replace("\\section{", "\\section*{"),
+            old.replacen("[typ]\n", "[typ]\nMine = [{ on = 'é', to = 'ê' }]\n", 1),
+        ] {
+            assert_ne!(edited, old);
+            fs::write(&path, &edited).unwrap();
+            refresh(&path).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), edited);
+        }
     }
 
     #[test]

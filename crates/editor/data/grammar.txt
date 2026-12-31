@@ -133,6 +133,21 @@ en | according with | according to | Usual form
 en | depend/depends/depending of | $1 on | Usual form
 en | consist/consists/consisted on | $1 of | Usual form
 en | discuss/discusses/discussed/discussing about | $1 | Usual form
+en | of/for compare/analyze/analyse/evaluate/describe/determine/provide/obtain/improve/identify/investigate/explain/demonstrate/compute/calculate/achieve/reduce/propose/solve/verify/understand/generate/create | to $2 | Verb after a preposition
+en | can/could/should/would/must/may used/found/seen/shown/given/obtained/applied/considered/observed/described/defined/calculated/compared | $1 be $2 | Missing verb
+en | can/could/should/would/must/may has | $1 have | Agreement
+en | should/could/would/must is/are/was | $1 be | Agreement
+en | been/being compare/analyze/analyse/evaluate/describe/determine/provide/improve/investigate/demonstrate/compute/calculate/achieve/reduce/propose/solve/generate/create | $1 $2d | Agreement
+en | did/does not has/had | $1 not have | Agreement
+en | did/does not was/is/are/were | $1 not be | Agreement
+en | is/are/was/were consist/consists of | consists of | Usual form
+en | with regards to | with regard to | Usual form
+en | with respects to | with respect to | Usual form
+en | despite of | despite | Usual form
+en | similar with | similar to | Usual form
+en | different of | different from | Usual form
+en | responsible of | responsible for | Usual form
+en | due of | due to | Usual form
 en | in the other hand | on the other hand | Usual form
 en | by the other hand | on the other hand | Usual form
 en | independent on | independent of | Usual form

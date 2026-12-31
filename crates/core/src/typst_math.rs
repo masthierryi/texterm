@@ -3,7 +3,11 @@
 //! The windows of formula, matrix and symbol draw LaTeX, and with this they also serve a
 //! `.typ`. The idea: a recursive reader of groups and commands, with a table for the
 //! names that change; an unknown command goes between quotes, in sight, instead of
-//! disappearing. In: the formula. Out: the same, in Typst.
+//! disappearing. In: the formula. Out: the same, in Typst. `read.rs` does the way back.
+mod read;
+
+pub use read::to_latex;
+
 use crate::symbols::SYMBOLS;
 
 pub fn from_latex(latex: &str) -> String {

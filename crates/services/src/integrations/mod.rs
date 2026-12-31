@@ -10,6 +10,7 @@ pub mod forge;
 pub mod gallery;
 pub mod git;
 pub mod mendeley;
+mod nearby;
 pub mod references;
 pub mod zotero;
 

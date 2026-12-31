@@ -33,16 +33,18 @@ impl Texterm {
         let mut sync_click = None;
         let mut menu_action = None;
         let mut drop = None;
-        let is_closed = self.find.as_mut().is_some_and(|find| {
-            let buffer = &mut self.buffers[self.active];
-            find.show(
-                ui,
-                buffer,
-                &self.strings,
-                &mut self.reveal_cursor,
-                &self.config,
-            )
-        });
+        let mut config = self.find.as_ref().map(|_| self.config.clone());
+        let is_closed = self
+            .find
+            .as_mut()
+            .zip(config.as_mut())
+            .is_some_and(|(find, config)| {
+                let buffer = &mut self.buffers[self.active];
+                find.show(ui, buffer, &self.strings, &mut self.reveal_cursor, config)
+            });
+        if let Some(config) = config.filter(|config| *config != self.config) {
+            self.persist(config, ui.ctx());
+        }
         if is_closed {
             self.close_find();
             self.focus_editor = true;

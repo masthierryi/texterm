@@ -19,6 +19,7 @@ mod speed;
 mod vim;
 mod workspace;
 mod wrap;
+mod writing;
 
 /// Runs a test in a process of its own, for what touches things of the whole program and
 /// would disturb the tests running beside it.
