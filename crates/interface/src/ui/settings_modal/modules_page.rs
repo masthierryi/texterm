@@ -16,7 +16,7 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
     }
     if query(ui).is_empty() {
         ui.weak(tr(
-            "An inactive module uses no memory, runs no background work and has no controls in the interface. Changes take effect immediately after saving.",
+            "An inactive module runs no background work and has no controls in the interface. The memory of an idle window barely changes, because a module is only loaded when first used. Changes take effect immediately after saving.",
         ));
     }
     for group in groups {

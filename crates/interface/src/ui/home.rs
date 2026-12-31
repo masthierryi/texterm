@@ -1003,7 +1003,7 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings, home: &Home)
                     settings_modal::module_toggle(ui, c, module);
                 }
                 ui.weak(tr(
-                    "An inactive module uses no memory. The full list is in Settings > Modules.",
+                    "An inactive module has no controls in the interface. The full list is in Settings > Modules.",
                 ));
             });
             part(ui, "Main shortcuts", &mut |ui| {

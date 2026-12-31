@@ -27,8 +27,19 @@ this month).
 
 **Why sleeping modules barely change it.** A module is loaded when it is first used, so one that was never used
 was not in the memory. Putting all to sleep but LaTeX saves 12 MiB here, almost all of it a dictionary; each
-other dictionary costs from 8 to 20 MiB. Not measured on Windows, where the driver of the card has a size of its
-own.
+other dictionary costs from 8 to 20 MiB.
+
+**On Windows**, December 30, 2026: Windows 10, GeForce RTX 2060, `release` profile, private memory 11 s after
+opening a short Markdown file, without a dictionary installed.
+
+| Awake | Private memory |
+| --- | ---: |
+| Only Markdown in Fast Mode | 247 MiB |
+| The same and one more module, for each of 20 modules | 245 to 249 MiB |
+| All | 246 to 249 MiB |
+
+The difference is smaller than the one between two equal openings. The first windows of the round used 19 MiB more,
+whatever was awake.
 
 ## Opening
 
