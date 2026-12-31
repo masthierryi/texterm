@@ -1160,12 +1160,12 @@ pub fn hover_scrollbar(ui: &mut Ui, width: f32) {
 pub fn corner_masks(
     rect: egui::Rect,
     radius: f32,
-    color: egui::Color32,
+    color: impl Fn(egui::Pos2) -> egui::Color32,
     corners: [bool; 4],
 ) -> Shape {
     use std::f32::consts::{FRAC_PI_2, PI};
     let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
-    if r < 0.5 || color.a() == 0 {
+    if r < 0.5 {
         return Shape::Noop;
     }
     let specs = [
@@ -1182,10 +1182,11 @@ pub fn corner_masks(
         }
         let center = corner + offset;
         let base = mesh.vertices.len() as u32;
-        mesh.colored_vertex(corner, color);
+        mesh.colored_vertex(corner, color(corner));
         for i in 0..=steps {
             let a = start + FRAC_PI_2 * i as f32 / steps as f32;
-            mesh.colored_vertex(center + r * egui::vec2(a.cos(), a.sin()), color);
+            let at = center + r * egui::vec2(a.cos(), a.sin());
+            mesh.colored_vertex(at, color(at));
         }
         for i in 1..=steps {
             mesh.add_triangle(base, base + i, base + i + 1);
@@ -1247,22 +1248,70 @@ fn backgrounds_leave_out_holes_in_any_order() {
 
 pub fn background_around(
     area: egui::Rect,
-    holes: impl IntoIterator<Item = egui::Rect>,
+    panes: &[egui::Rect],
+    radius: f32,
+    canvas: egui::Rect,
     ctx: &egui::Context,
     c: &crate::config::Config,
 ) -> Shape {
     let style = super::styles::active(c);
     let p = crate::theme::palette(c);
     let fill = super::styles::backdrop::pane_base(c);
+    let is_drawn = c.style_decorations && style.has_shell();
+    let window = |rect| match is_drawn {
+        true => style.skin().window(ctx, p, area, rect, fill),
+        false => Shape::rect_filled(rect, 0., fill),
+    };
+    if fill.a() == 255 {
+        // Under opaque panes nothing adds up, and the smooth edge of a corner needs it.
+        return window(area);
+    }
     let mut shapes = Vec::new();
-    background_regions(area, holes, |rect| {
-        shapes.push(if c.style_decorations && style.has_shell() {
-            style.skin().window(ctx, p, area, rect, fill)
-        } else {
-            Shape::rect_filled(rect, 0., fill)
-        });
-    });
+    let holes = panes.iter().copied().chain([canvas]);
+    background_regions(area, holes, |rect| shapes.push(window(rect)));
+    let color = |at| match is_drawn {
+        true => style.skin().window_at(p, area, at, fill),
+        false => fill,
+    };
+    let corners = panes.iter().filter(|pane| pane.is_positive());
+    shapes.extend(corners.map(|pane| corner_masks(*pane, radius, color, [true; 4])));
     Shape::Vec(shapes)
+}
+
+#[test]
+fn outside_a_round_corner_is_the_window() {
+    let area = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800., 600.));
+    let pane = egui::Rect::from_min_max(egui::pos2(100., 90.), egui::pos2(700., 500.));
+    let ctx = egui::Context::default();
+    let none = egui::Rect::NOTHING;
+    for opacity in [1., 0.5] {
+        let c = crate::config::Config {
+            ui_style: "orchard".into(),
+            window_opacity: opacity,
+            ..Default::default()
+        };
+        let Shape::Vec(shapes) = background_around(area, &[pane], 14., none, &ctx, &c) else {
+            // An opaque window is whole: it goes under the panes too.
+            assert_eq!(opacity, 1.);
+            continue;
+        };
+        let Some(Shape::Mesh(corners)) = shapes.last() else {
+            panic!()
+        };
+        let color = |at: egui::Pos2| {
+            let found = corners.vertices.iter().find(|v| v.pos == at);
+            found.unwrap().color
+        };
+        // Each corner has the light of its own place, as strong as the window.
+        assert_ne!(color(pane.left_top()), color(pane.right_bottom()));
+        let p = crate::theme::palette(&c);
+        let fill = super::styles::backdrop::pane_base(&c);
+        let skin = super::styles::active(&c).skin();
+        for at in [pane.left_top(), pane.right_top(), pane.left_bottom()] {
+            assert_eq!(color(at), skin.window_at(p, area, at, fill));
+            assert_eq!(color(at).a(), fill.a());
+        }
+    }
 }
 
 #[test]

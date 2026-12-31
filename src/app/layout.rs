@@ -6,7 +6,6 @@
 //! does not touch the settings.
 use super::*;
 use crate::panels::{Hide, Panel, Side};
-use egui::Color32;
 use ui::styles::{PaneFrame, graphic::Brush};
 
 /// What the panels of a frame share while they are laid out.
@@ -103,12 +102,8 @@ impl Panes {
     }
 
     /// The line around each panel and what the style puts over it.
-    pub(super) fn trim(&self, painter: &egui::Painter, mut p: crate::theme::Palette) {
+    pub(super) fn trim(&self, painter: &egui::Painter, p: crate::theme::Palette) {
         let Some(frame) = self.frame else { return };
-        if frame.fill.a() < 255 {
-            // Nothing covers a corner without also covering what shows through it.
-            p.frame = Color32::TRANSPARENT;
-        }
         for (rect, _) in &self.rects {
             let inside = egui::StrokeKind::Inside;
             painter.rect_stroke(*rect, frame.radius, frame.stroke, inside);
@@ -118,10 +113,16 @@ impl Panes {
         }
     }
 
-    /// The panels with round corners. The window behind them is cut in rectangles, so
-    /// that a translucent panel does not become twice opaque: each corner gets back the
-    /// part outside the curve.
-    pub(super) fn surfaces(&self, window: Color32, ctx: &Context) -> Vec<egui::Shape> {
+    /// The window behind the panels. It is cut where they are, so that a translucent panel
+    /// does not become twice opaque; each corner keeps the part outside the curve.
+    pub(super) fn backdrop(&self, area: Rect, ctx: &Context, config: &Config) -> egui::Shape {
+        let rects: Vec<_> = self.rects.iter().map(|(rect, _)| *rect).collect();
+        let radius = self.frame.map_or(0., |frame| frame.radius);
+        ui::widgets::background_around(area, &rects, radius, self.canvas, ctx, config)
+    }
+
+    /// The panels with round corners, and their shadow.
+    pub(super) fn surfaces(&self, ctx: &Context) -> Vec<egui::Shape> {
         let Some(frame) = self.frame else {
             return vec![];
         };
@@ -147,8 +148,6 @@ impl Panes {
             if is_viewer {
                 (corners.sw, corners.se) = (0, 0);
             }
-            let cut = [true, true, !is_viewer, !is_viewer];
-            shapes.push(ui::widgets::corner_masks(rect, frame.radius, window, cut));
             shapes.push(
                 self.skin
                     .pane_fill(ctx, rect, corners, fill, is_tool && self.decorations),
@@ -239,8 +238,6 @@ impl Texterm {
 
     /// Lays out and paints all the panels.
     pub(super) fn workspace(&mut self, ui: &mut Ui, ctx: &Context, show_menu: bool) {
-        let background =
-            ui::styles::backdrop::pane_base(self.settings.as_ref().unwrap_or(&self.config));
         let style = ui::styles::active(&self.config);
         // A thick border can never cover the content, so it increases the margin.
         let padding = (self.config.padding + self.config.border_width)
@@ -344,19 +341,11 @@ impl Texterm {
                 }
                 self.center_panel(ui, &mut panes, topbar, tabs);
             });
-        let holes = panes.rects.iter().map(|(rect, _)| *rect);
-        let holes: Vec<_> = holes.chain([panes.canvas]).collect();
-        ui.painter().set(
-            backdrop,
-            ui::widgets::background_around(
-                frame.response.rect,
-                holes,
-                ctx,
-                self.settings.as_ref().unwrap_or(&self.config),
-            ),
-        );
+        let shown = self.settings.as_ref().unwrap_or(&self.config);
+        let window = panes.backdrop(frame.response.rect, ctx, shown);
+        ui.painter().set(backdrop, window);
         ui.painter()
-            .set(surfaces, egui::Shape::Vec(panes.surfaces(background, ctx)));
+            .set(surfaces, egui::Shape::Vec(panes.surfaces(ctx)));
         ui.painter().set(
             grain,
             ui::styles::backdrop::grain_around(
@@ -597,30 +586,5 @@ impl Texterm {
             whole = whole.union(tabs);
         }
         panes.add(whole, false);
-    }
-}
-
-#[test]
-fn rendering_trims_leave_no_opaque_corner_on_a_translucent_window() {
-    for style in ui::styles::names() {
-        for opacity in [1., 0.5] {
-            let config = Config {
-                ui_style: style.clone(),
-                window_opacity: opacity,
-                ..Default::default()
-            };
-            let mut panes = Panes::new(&config);
-            let rect = Rect::from_min_size(Pos2::ZERO, vec2(300., 200.));
-            panes.place(rect, Rect::NOTHING);
-            let palette = crate::theme::palette(&config);
-            let mut output = Context::default().run_ui(Default::default(), |ui| {
-                panes.trim(ui.painter(), palette);
-            });
-            output.textures_delta.clear();
-            let is_masked = output.shapes.iter().any(
-                |s| matches!(&s.shape, egui::Shape::Mesh(m) if m.vertices[0].color.a() == 255),
-            );
-            assert_eq!(is_masked, style == "orchard" && opacity == 1., "{style}");
-        }
     }
 }

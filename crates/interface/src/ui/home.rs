@@ -1151,7 +1151,7 @@ fn style_cards(ui: &mut Ui, c: &mut Config) {
                 let corners = [true; 4];
                 let round = card_radius(c);
                 ui.painter()
-                    .add(widgets::corner_masks(space, round, p.bg, corners));
+                    .add(widgets::corner_masks(space, round, |_| p.bg, corners));
                 let is_on = c.ui_style == *id;
                 let ring = match (is_on, response.hovered()) {
                     (true, _) => (2., p.hot),

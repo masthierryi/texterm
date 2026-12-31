@@ -160,6 +160,10 @@ pub trait Skin: Sync {
     fn window(&self, _: &egui::Context, _: Palette, _: Rect, rect: Rect, fill: Color32) -> Shape {
         Shape::rect_filled(rect, 0., fill)
     }
+    /// The colour of `window` at one point, for the pieces outside a round corner.
+    fn window_at(&self, _: Palette, _whole: Rect, _at: egui::Pos2, fill: Color32) -> Color32 {
+        fill
+    }
     /// Behind the start page. The styles with space between the panes have one.
     fn scene(&self, b: Brush, rect: Rect) {
         b.painter

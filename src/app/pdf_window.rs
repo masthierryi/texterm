@@ -366,7 +366,6 @@ impl Contents {
         ui.visuals_mut().selection.bg_fill = palette.selection;
         let area = ui.max_rect();
         let mut panes = layout::Panes::new(&config);
-        let background = ui::styles::backdrop::pane_base(&config);
         let layers = [(); 3].map(|()| ui.painter().add(egui::Shape::Noop));
         let title = ui::window_controls::height(&config);
         let row = Rect::from_min_size(area.min, vec2(area.width(), title));
@@ -399,13 +398,9 @@ impl Contents {
         let canvas = canvas.unwrap_or(Rect::NOTHING);
         panes.place(place, canvas);
         let [backdrop, surfaces, grain] = layers;
-        let holes = [if panes.is_framed() { place } else { canvas }, canvas];
         let painter = ui.painter();
-        painter.set(
-            backdrop,
-            ui::widgets::background_around(area, holes, &ctx, &config),
-        );
-        painter.set(surfaces, egui::Shape::Vec(panes.surfaces(background, &ctx)));
+        painter.set(backdrop, panes.backdrop(area, &ctx, &config));
+        painter.set(surfaces, egui::Shape::Vec(panes.surfaces(&ctx)));
         painter.set(
             grain,
             ui::styles::backdrop::grain_around(&ctx, area, canvas, &config),
