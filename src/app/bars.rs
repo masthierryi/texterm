@@ -122,6 +122,10 @@ impl Texterm {
                 self.session_chat.open = true;
                 self.session_chat.focus = true;
             }
+            Some(ToolAction::Recent(folder)) => {
+                self.menu_expanded = false;
+                self.open_project(folder, ui.ctx());
+            }
             Some(ToolAction::Stop) => self.collaboration.request_end(),
             Some(ToolAction::Exit) => self.request(Pending::ExitSession, ui.ctx()),
             None => {}

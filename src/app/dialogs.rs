@@ -988,7 +988,7 @@ impl Texterm {
     }
 
     /// Opens a folder as the menu does, after asking about the unsaved text.
-    fn open_project(&mut self, folder: PathBuf, ctx: &Context) {
+    pub(super) fn open_project(&mut self, folder: PathBuf, ctx: &Context) {
         self.tools.new_project = Some(folder);
         self.request(Pending::Folder, ctx);
     }

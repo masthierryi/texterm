@@ -68,3 +68,56 @@ fn the_kept_picture_has_what_floats_over_the_panels() {
         assert!(has_note || frame == 0, "{frame}");
     }
 }
+
+#[test]
+fn the_file_menu_opens_a_recent_project() {
+    fn find(shape: &egui::Shape, name: &str) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Vec(all) => all.iter().find_map(|shape| find(shape, name)),
+            egui::Shape::Text(text) if text.galley.text() == name => {
+                Some(text.visual_bounding_rect().center())
+            }
+            _ => None,
+        }
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().join("tese ção 🌊");
+    fs::create_dir(&root).unwrap();
+    fs::write(root.join("main.tex"), "main").unwrap();
+    crate::recent::add(&root).unwrap();
+    for style in STYLES {
+        let (ctx, mut app) = bare_app(Config {
+            ui_style: style.into(),
+            menu_bar_mode: "always".into(),
+            tui_menu_bar_mode: "always".into(),
+            ..Default::default()
+        });
+        let mut events = vec![];
+        let mut clicked = false;
+        for step in 0..12 {
+            if step == 2 {
+                app.menu_expanded = true;
+                ui::menu_bar::open_first(&ctx);
+            }
+            let output = frame_output(&ctx, &mut app, vec2(1100., 900.), events);
+            let place = |name| output.shapes.iter().find_map(|s| find(&s.shape, name));
+            events = match (place("tese ção 🌊"), place("Recent projects")) {
+                (Some(pos), _) if !clicked => {
+                    clicked = true;
+                    let button = |pressed| Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    };
+                    vec![Event::PointerMoved(pos), button(true), button(false)]
+                }
+                (None, Some(pos)) => vec![Event::PointerMoved(pos)],
+                _ => vec![],
+            };
+        }
+        assert!(clicked, "{style}");
+        let opened = app.project.project_root.as_deref();
+        assert_eq!(opened, Some(root.as_path()), "{style}");
+    }
+}

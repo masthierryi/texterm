@@ -19,7 +19,7 @@ use crate::{
     modules::Module,
 };
 use egui::Ui;
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub enum ToolAction {
     Open(Dialog),
     CollaborationSettings,
@@ -30,6 +30,7 @@ pub enum ToolAction {
     Sync,
     Completion,
     Context,
+    Recent(std::path::PathBuf),
 }
 
 /// The icon of an action in the menus. The ones that turn something on and off have none:
@@ -103,6 +104,38 @@ fn session_items(running: bool, guest: bool) -> &'static [(&'static str, ToolAct
             ("Join Hosted Project...", Open(Dialog::Join)),
         ]
     }
+}
+
+const RECENT: &str = "Recent projects";
+
+/// The line that opens the list of the projects opened last, and the chosen one.
+fn recent_projects(ui: &mut Ui) -> Option<std::path::PathBuf> {
+    let mut recent = crate::recent::load();
+    // The rest is on the welcome page, which has a filter.
+    recent.truncate(12);
+    if recent.is_empty() {
+        return None;
+    }
+    let line = icon_row(ui, Some("history"), RECENT, "›", None);
+    let mut chosen = None;
+    egui::containers::menu::SubMenu::new().show(ui, &line, |ui| {
+        super::widgets::dropdown_spacing(ui);
+        let name = |path: &std::path::Path| {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            name.to_string_lossy().into_owned()
+        };
+        let names: Vec<_> = recent.iter().map(|own| name(&own.path)).collect();
+        let width = super::widgets::rows_width(ui, names.iter().map(String::as_str));
+        ui.set_width(super::widgets::list_width(ui, width));
+        for (own, name) in recent.iter().zip(&names) {
+            let hint = crate::privacy::shown(&own.path);
+            if row(ui, name, "", None).on_hover_text(hint).clicked() {
+                chosen = Some(own.path.clone());
+                ui.close();
+            }
+        }
+    });
+    chosen
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -240,6 +273,9 @@ pub fn show(
             if a == TogglePreview {
                 width = width.max(row_width(ui, &s.compiler_mode, ""));
             }
+            if a == Action::NewProject {
+                width = width.max(row_width(ui, RECENT, "›"));
+            }
         }
         if sections.is_empty() {
             let (git, ai) = (has(Module::Git), has(Module::Ai));
@@ -248,12 +284,12 @@ pub fn show(
             let assistant = chord(Ai);
             let items = session_items(collab.running(), collab.guest())
                 .iter()
-                .copied()
                 .filter(|(_, a)| match a {
                     ToolAction::Open(_) | ToolAction::CollaborationSettings => collaboration,
                     ToolAction::CopyInvite => collab.invite().is_some(),
                     _ => true,
-                });
+                })
+                .cloned();
             use ToolAction::{Completion, Context};
             let context = c.ai_include_active_context;
             let options = [
@@ -268,7 +304,7 @@ pub fn show(
             }
             if ai {
                 width = width.max(row_width(ui, "AI Assistant", &assistant));
-                for (name, ..) in options {
+                for (name, ..) in &options {
                     width = width.max(row_width(ui, name, ""));
                 }
             }
@@ -312,7 +348,7 @@ pub fn show(
                     }
                 }
             }
-            if chosen.is_some() || session.is_some_and(tool_closes) {
+            if chosen.is_some() || session.as_ref().is_some_and(tool_closes) {
                 ui.close();
             }
             return;
@@ -384,6 +420,11 @@ pub fn show(
                     if closes(a) {
                         ui.close();
                     }
+                }
+                if a == Action::NewProject
+                    && let Some(path) = recent_projects(ui)
+                {
+                    session = Some(ToolAction::Recent(path));
                 }
             }
         }
@@ -775,7 +816,7 @@ pub fn hint(ctx: &egui::Context, s: &Strings, chord: &str, config: &Config) -> b
 fn hover_switch(current: Option<usize>, hovered: Option<usize>) -> Option<usize> {
     hovered.filter(|i| current.is_some_and(|old| old != *i))
 }
-fn tool_closes(action: ToolAction) -> bool {
+fn tool_closes(action: &ToolAction) -> bool {
     !matches!(action, ToolAction::Completion | ToolAction::Context)
 }
 fn closes(a: Action) -> bool {
@@ -872,6 +913,6 @@ fn dropdown_transitions() {
     ] {
         assert!(!closes(a));
     }
-    assert!(!tool_closes(ToolAction::Completion) && !tool_closes(ToolAction::Context));
-    assert!(tool_closes(ToolAction::Sync) && tool_closes(ToolAction::CollaborationSettings));
+    assert!(!tool_closes(&ToolAction::Completion) && !tool_closes(&ToolAction::Context));
+    assert!(tool_closes(&ToolAction::Sync) && tool_closes(&ToolAction::CollaborationSettings));
 }
