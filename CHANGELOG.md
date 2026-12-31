@@ -19,6 +19,7 @@
 - An open menu bar hides the search and the recipes only where there is no room for both.
 - The ruler of Studio has no numbers, and the clouds of Doll repeat in two sizes.
 - In the terminal style, the bar of the PDF has the height and the line of the bars beside it, and the buttons of tables and matrices have signs.
+- The formulas of Fast Mode are larger, so that they look the size of the text.
 
 ## 0.6.1-beta.1
 
