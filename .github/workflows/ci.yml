@@ -1,10 +1,11 @@
 # What has to be green before a commit goes in.
 name: CI
 
+# A branch is checked by its pull request, and once more when it reaches main.
 # Tags are left out of push: release.yml calls this file for them.
 on:
   push:
-    branches: ["**"]
+    branches: [main]
   pull_request:
   workflow_call:
 
@@ -64,10 +65,14 @@ jobs:
       - run: packaging/linux/libraries.sh
       - name: Programs
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri pandoc latexmk biber \
+          sudo apt-get install -y --no-install-recommends xvfb libgl1-mesa-dri pandoc latexmk biber poppler-utils \
             texlive-latex-extra texlive-fonts-recommended texlive-science texlive-luatex \
             texlive-xetex texlive-lang-portuguese texlive-publishers texlive-bibtex-extra lmodern
-          sudo snap install typst
+          # Not the snap: it cannot read /tmp, where the tests write.
+          curl -fLsS --retry 3 -o typst.tar.xz \
+            https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz
+          echo "a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c  typst.tar.xz" | sha256sum -c -
+          sudo tar -xJf typst.tar.xz -C /usr/local/bin --strip-components=1 --wildcards '*/typst'
           packaging/pdfium.sh linux-x64 pdfium
       - name: Tests that need them
         env:

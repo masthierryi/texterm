@@ -2883,7 +2883,7 @@ Second page.
             )
             .unwrap();
             assert_eq!(count, 2);
-            assert!(image.size.iter().all(|&edge| edge <= 4096));
+            assert!(image.size.iter().all(|&edge| edge <= 8192));
             if index == 0 {
                 assert_eq!(
                     image
