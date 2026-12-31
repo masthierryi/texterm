@@ -31,6 +31,9 @@ credential store](privacy.md#keys-and-tokens).
 > (`config.toml.v0.bak`) and is written again with what still counts. A file with a typing mistake
 > is never replaced: the program opens with the factory values and shows the line.
 
+Each tab of the settings shows the common options. **Advanced options**, at the top of the tab, shows
+the rest, and each tab remembers its own (`advanced_tabs`). The search finds every option anyway.
+
 ## Modules
 
 ![The modules in the settings](../../assets/screenshots/modules.png)

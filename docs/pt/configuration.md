@@ -31,6 +31,9 @@ credenciais](privacy.md#chaves).
 > (`config.toml.v0.bak`) e é escrito de novo com o que ainda vale. Um arquivo com erro de digitação
 > nunca é trocado: o programa abre com os valores de fábrica e mostra a linha.
 
+Cada aba das configurações mostra as opções comuns. **Opções avançadas**, no alto da aba, mostra o
+resto, e cada aba lembra a sua (`advanced_tabs`). A busca encontra todas de qualquer modo.
+
 ## Módulos
 
 ![Os módulos nas configurações](../../assets/screenshots/modules.png)

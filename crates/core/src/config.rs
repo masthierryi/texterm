@@ -143,8 +143,8 @@ border_width = 1.0
 interface_font = "" # empty: the font of the interface style, Iosevka in TUI and Inter in Modern GUI
 ui_font_size = 13.0
 language = "auto"
-# List every option in Settings, not only the common ones
-advanced_settings = false
+# The tabs of Settings that list every option, and not only the common ones
+advanced_tabs = []
 
 # Show the PDF in a window of its own
 pdf_window = false
@@ -459,7 +459,7 @@ pub struct Config {
     pub icon_style: String,
     pub ui_font_size: f32,
     pub language: String,
-    pub advanced_settings: bool,
+    pub advanced_tabs: Vec<String>,
     pub pdf_window: bool,
     pub spell_check: bool,
     pub grammar_check: bool,

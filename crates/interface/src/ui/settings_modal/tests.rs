@@ -66,6 +66,7 @@ fn collaboration_shares_settings_edges() {
                     crate::config::CollabBindMode::Localhost
                 },
                 collab_data_dir: Some("ç ã é 😀".repeat(100).into()),
+                advanced_tabs: vec![Tab::Collaboration.key()],
                 ..Default::default()
             };
             let mut state = Collaboration::default();
@@ -434,7 +435,10 @@ fn a_sleeping_module_leaves_only_its_switch() {
 
 #[test]
 fn the_layout_page_lists_only_awake_panels() {
-    let mut config = Config::default();
+    let mut config = Config {
+        advanced_tabs: vec![Tab::Layout.key()],
+        ..Default::default()
+    };
     let page = texts(&mut config, Tab::Layout);
     assert!(
         page.contains("PDF viewer") && !page.contains("AI chat"),
@@ -477,4 +481,60 @@ fn every_page_gives_its_settings_to_the_palette() {
         assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
     }
     assert!(names.len() > 60, "{}", names.len());
+}
+
+/// Each tab has its own switch: what is common stays, the rest comes with it, and the other
+/// tabs do not change. The search finds everything anyway.
+#[test]
+fn each_tab_has_its_own_advanced_options() {
+    let check = |style: String| {
+        for (tab, common, rare) in [
+            (Tab::General, "Auto-Save", "Idle delay"),
+            (Tab::Editor, "Line numbers", "Undo grouping"),
+            (Tab::Appearance, "Window Opacity", "PDF Transparency"),
+            (Tab::Layout, "Project tree", "Function keys F1 to F4"),
+            (Tab::Latex, "Distribution", "Drawing program"),
+            (Tab::Markup, "PDF engine", "Custom appearance file"),
+            (Tab::Pdf, "Shader", "PDF scrollbar"),
+            (Tab::Ai, "Model", "Base URL"),
+            (Tab::Collaboration, "Display name", "Port"),
+        ] {
+            let mut config = Config {
+                ui_style: style.clone(),
+                modules: Modules::ALL,
+                ai_base_url: crate::integrations::ai::PROVIDERS[0].0.into(),
+                ..Default::default()
+            };
+            let has = |page: &str, name: &str| page.to_lowercase().contains(&name.to_lowercase());
+            let page = texts(&mut config, tab);
+            assert!(has(&page, "Advanced options"), "{style} {tab:?}: {page}");
+            assert!(
+                has(&page, common) && !has(&page, rare),
+                "{style} {tab:?}: {page}"
+            );
+            config.advanced_tabs = vec!["another".into(), tab.key()];
+            let page = texts(&mut config, tab);
+            assert!(
+                has(&page, common) && has(&page, rare),
+                "{style} {tab:?}: {page}"
+            );
+            assert_eq!(config.advanced_tabs, ["another".into(), tab.key()]);
+        }
+        let mut config = Config {
+            ui_style: style.clone(),
+            ..Default::default()
+        };
+        for tab in [Tab::Modules, Tab::Git] {
+            assert!(
+                !texts(&mut config, tab).contains("Advanced options"),
+                "{style}"
+            );
+        }
+    };
+    // Each window loads the fonts again: the styles go side by side.
+    std::thread::scope(|scope| {
+        for style in crate::ui::styles::names() {
+            scope.spawn(|| check(style));
+        }
+    });
 }

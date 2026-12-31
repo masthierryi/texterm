@@ -76,6 +76,9 @@ pub(super) fn show(ui: &mut Ui, c: &mut Config) {
             c.panels = Places::default();
         }
     });
+    if !advanced(ui, &p, Tab::Layout) {
+        return;
+    }
     card(ui, &p, "Function keys F1 to F4", |ui| {
         if query(ui).is_empty() {
             ui.weak(tr(

@@ -1,8 +1,8 @@
 //! The settings window.
 //!
 //! The idea: the changes are made in a draft that the program already shows, and are only
-//! written on saving. What almost nobody changes appears with "advanced settings";
-//! nothing is hidden from the search, which finds an option by its name or by what it
+//! written on saving. What almost nobody changes appears with the "advanced options" of
+//! its tab; nothing is hidden from the search, which finds an option by its name or by what it
 //! does. A page of a sleeping module does not appear.
 //!
 //! In: `Config`. Out: the draft and a `SettingsAction`.
@@ -97,9 +97,23 @@ fn visible(ui: &mut Ui, label: &str) -> bool {
     hit
 }
 
-/// Whether the options few people need appear. A search always finds them.
-fn advanced(ui: &Ui, c: &Config) -> bool {
-    c.advanced_settings || !query(ui).is_empty()
+/// Whether the options few people need appear in this tab. A search always finds them.
+fn advanced(ui: &Ui, c: &Config, tab: Tab) -> bool {
+    c.advanced_tabs.contains(&tab.key()) || !query(ui).is_empty()
+}
+
+/// The switch at the top of a tab, where it has something to show.
+fn advanced_switch(ui: &mut Ui, c: &mut Config, tab: Tab) {
+    // All that these have is common.
+    if matches!(tab, Tab::Modules | Tab::Git) {
+        return;
+    }
+    let mut on = advanced(ui, c, tab);
+    super::widgets::toggle(ui, "Advanced options", &mut on);
+    c.advanced_tabs.retain(|own| *own != tab.key());
+    if on {
+        c.advanced_tabs.push(tab.key());
+    }
 }
 
 fn heading(ui: &mut Ui, title: &str) {
@@ -625,13 +639,16 @@ fn integrations(ui: &mut Ui, c: &mut Config, s: &Strings, models: &mut super::wi
                 }
             });
         }
-        row(ui, &s.ai_url, |ui| {
-            ui.add(
-                super::widgets::field(ui, &mut c.ai_base_url)
-                    .id_salt("settings_ai_base_url")
-                    .desired_width(ui.available_width()),
-            );
-        });
+        let is_known = PROVIDERS.iter().any(|known| known.0 == p.ai_base_url);
+        if !is_known || advanced(ui, &p, Tab::Ai) {
+            row(ui, &s.ai_url, |ui| {
+                ui.add(
+                    super::widgets::field(ui, &mut c.ai_base_url)
+                        .id_salt("settings_ai_base_url")
+                        .desired_width(ui.available_width()),
+                );
+            });
+        }
         row(ui, &s.ai_model, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let dashboard = PROVIDERS
@@ -757,6 +774,9 @@ fn collaboration(
             };
             if query(ui).is_empty() {
                 ui.add(egui::Label::new(egui::RichText::new(tr(who)).weak()).wrap());
+            }
+            if !advanced(ui, &p, Tab::Collaboration) {
+                return;
             }
             if c.collab_bind_mode == CollabBindMode::Direct {
                 relay(ui, &mut c.collab_relay);
@@ -926,6 +946,9 @@ fn network(ui: &mut Ui, c: &mut Config) {
     let p = c.clone();
     card(ui, &p, "Network", |ui| {
         toggle(ui, "Offline mode", &mut c.offline);
+        if !advanced(ui, &p, Tab::General) {
+            return;
+        }
         ui.add_enabled_ui(c.offline, |ui| {
             let name = "Offline mode blocks sessions";
             toggle(ui, name, &mut c.offline_blocks_session);
@@ -947,15 +970,9 @@ fn network(ui: &mut Ui, c: &mut Config) {
 
 fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<SettingsAction>) {
     let p = c.clone();
-    card(ui, &p, "Settings", |ui| {
-        toggle(ui, "Show advanced settings", &mut c.advanced_settings);
-        if visible(ui, "Show advanced settings") {
-            ui.weak(tr("Applies to every page of the settings."));
-        }
-    });
     card(ui, &p, &s.file_menu, |ui| {
         toggle(ui, &s.auto_save, &mut c.auto_save);
-        if advanced(ui, &p) {
+        if advanced(ui, &p, Tab::General) {
             ui.add_enabled_ui(c.auto_save, |ui| {
                 toggle(ui, "On pause", &mut c.auto_save_on_pause);
                 row(ui, "Idle delay", |ui| {
@@ -978,9 +995,11 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
             vec![
                 (&s.hints, &mut c.show_hints_on_startup),
                 ("Always open the last project", &mut c.open_last_project),
-                (&s.menu_hint, &mut c.show_menu_hint),
             ],
         );
+        if advanced(ui, &p, Tab::General) {
+            toggle(ui, &s.menu_hint, &mut c.show_menu_hint);
+        }
         let languages = languages();
         let items: Vec<_> = languages
             .iter()
@@ -991,7 +1010,7 @@ fn general(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Setting
         });
     });
     network(ui, c);
-    if advanced(ui, &p) {
+    if advanced(ui, &p, Tab::General) {
         card(ui, &p, &s.project_state, |ui| {
             match buttons(ui, &p, &[&s.clear_project_state, &s.clear_all_states]) {
                 Some(0) => *result = Some(SettingsAction::ClearState(false)),
@@ -1123,14 +1142,14 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
                 (&s.wrap, &mut c.word_wrap),
                 (&s.line_numbers, &mut c.line_numbers),
                 (&s.relative, &mut c.relative_line_numbers),
-                (&s.show_column_guide, &mut c.show_column_guide),
             ],
         );
-        row(ui, &s.column_guide_position, |ui| {
-            slider(ui, &mut c.column_guide_position, 1..=1000);
-        });
-        if advanced(ui, &p) {
+        if advanced(ui, &p, Tab::Editor) {
             use crate::config::UndoGrouping;
+            toggle(ui, &s.show_column_guide, &mut c.show_column_guide);
+            row(ui, &s.column_guide_position, |ui| {
+                slider(ui, &mut c.column_guide_position, 1..=1000);
+            });
             row(ui, &s.column_guide_width, |ui| {
                 slider(ui, &mut c.column_guide_width, 0.5..=8.0);
             });
@@ -1161,18 +1180,20 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
     if c.has(Module::Spelling) || c.has(Module::Grammar) {
         spelling(ui, c, result);
     }
-    card(ui, &p, &s.caret_settings, |ui| {
-        toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
-        let cursor = theme::palette(c).cursor;
-        theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
-        row(ui, &s.cursor_width, |ui| {
-            slider(ui, &mut c.cursor_width, 1.0..=8.0);
+    if advanced(ui, &p, Tab::Editor) {
+        card(ui, &p, &s.caret_settings, |ui| {
+            toggle(ui, &s.cursor_blink, &mut c.cursor_blink);
+            let cursor = theme::palette(c).cursor;
+            theme_color(ui, s, &s.cursor_color, &mut c.cursor_color, cursor);
+            row(ui, &s.cursor_width, |ui| {
+                slider(ui, &mut c.cursor_width, 1.0..=8.0);
+            });
+            if visible(ui, &s.cursor_width) {
+                ui.weak(&s.vim_block_note);
+            }
         });
-        if visible(ui, &s.cursor_width) {
-            ui.weak(&s.vim_block_note);
-        }
-    });
-    if advanced(ui, &p) && c.has(Module::Folding) {
+    }
+    if advanced(ui, &p, Tab::Editor) && c.has(Module::Folding) {
         card(ui, &p, &s.folding_options, |ui| {
             toggles(
                 ui,
@@ -1205,7 +1226,7 @@ fn editor(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Settings
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.editor_font_size, 8.0..=36.0);
         });
-        if advanced(ui, &p) {
+        if advanced(ui, &p, Tab::Editor) {
             row(ui, &s.gutter_width, |ui| {
                 slider(ui, &mut c.line_number_min_width, 0.0..=160.0);
             });
@@ -1242,6 +1263,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         if c.ui_style != old {
             // Each style keeps its own options; shows the ones of the new one.
             super::styles::switch(c, &old);
+        }
+        if !advanced(ui, &p, Tab::Appearance) {
+            return;
         }
         toggle(
             ui,
@@ -1307,7 +1331,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         if visible(ui, &s.theme) {
             super::themes::gallery(ui, c);
         }
-        if !advanced(ui, &p) {
+        if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
         let p = theme::palette(c);
@@ -1362,7 +1386,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
                 super::styles::backdrop::set_transparency(c, true);
             }
         });
-        if !advanced(ui, &p) {
+        if !advanced(ui, &p, Tab::Appearance) {
             return;
         }
         row(ui, &s.backdrop_noise, |ui| {
@@ -1392,41 +1416,40 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             });
         }
     });
-    card(ui, &p, &s.window_card_title, |ui| {
-        choice(
-            ui,
-            &s.controls,
-            &mut c.window_controls_style,
-            &[
-                ("auto", &s.match_style),
-                ("dots", &s.dots),
-                ("mac", &s.mac),
-                ("symbols", &s.symbols),
-            ],
-        );
-        toggle(ui, &s.always_on_top, &mut c.always_on_top);
-        if !advanced(ui, &p) {
-            return;
-        }
-        pick(
-            ui,
-            &s.always_on_top_indicator,
-            &mut c.always_on_top_indicator,
-            &[
-                (PinIndicator::Glow, &s.pin_indicator_glow),
-                (PinIndicator::Circle, &s.pin_indicator_circle),
-            ],
-        );
-    });
-    card(ui, &p, &s.tabs_card, |ui| {
-        toggles(
-            ui,
-            vec![
-                (&s.editor_tabs, &mut c.enable_editor_tabs),
-                (&s.viewer_tabs, &mut c.enable_viewer_tabs),
-            ],
-        );
-    });
+    if advanced(ui, &p, Tab::Appearance) {
+        card(ui, &p, &s.window_card_title, |ui| {
+            choice(
+                ui,
+                &s.controls,
+                &mut c.window_controls_style,
+                &[
+                    ("auto", &s.match_style),
+                    ("dots", &s.dots),
+                    ("mac", &s.mac),
+                    ("symbols", &s.symbols),
+                ],
+            );
+            toggle(ui, &s.always_on_top, &mut c.always_on_top);
+            pick(
+                ui,
+                &s.always_on_top_indicator,
+                &mut c.always_on_top_indicator,
+                &[
+                    (PinIndicator::Glow, &s.pin_indicator_glow),
+                    (PinIndicator::Circle, &s.pin_indicator_circle),
+                ],
+            );
+        });
+        card(ui, &p, &s.tabs_card, |ui| {
+            toggles(
+                ui,
+                vec![
+                    (&s.editor_tabs, &mut c.enable_editor_tabs),
+                    (&s.viewer_tabs, &mut c.enable_viewer_tabs),
+                ],
+            );
+        });
+    }
     card(ui, &p, &s.typography, |ui| {
         let style_font = super::styles::active(c).default_ui_font().0;
         let default = crate::i18n::message(&s.style_default_font, "font", style_font);
@@ -1442,6 +1465,9 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
         row(ui, &s.font_size, |ui| {
             slider(ui, &mut c.ui_font_size, 8.0..=96.0);
         });
+        if !advanced(ui, &p, Tab::Appearance) {
+            return;
+        }
         choice(
             ui,
             &s.icon_style_label,
@@ -1458,7 +1484,7 @@ fn appearance(ui: &mut Ui, c: &mut Config, s: &Strings, result: &mut Option<Sett
             ],
         );
     });
-    if !advanced(ui, &p) {
+    if !advanced(ui, &p, Tab::Appearance) {
         return;
     }
     if query(ui).is_empty() {
@@ -1578,45 +1604,47 @@ fn compilation(
             });
         }
     });
-    card(ui, &p, &s.cache_options, |ui| {
-        if visible(ui, &s.cache_options) {
-            if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
-                ui.add(egui::Label::new(egui::RichText::new(&s.cache_info).weak()).wrap());
-            }
-            ui.horizontal_wrapped(|ui| {
-                use crate::compiler::runner;
-                if super::widgets::tool_text(ui, &p, &s.clean_build).clicked() {
-                    *result = Some(SettingsAction::ClearProject);
+    if advanced(ui, &p, Tab::Compilation) {
+        card(ui, &p, &s.cache_options, |ui| {
+            if visible(ui, &s.cache_options) {
+                if super::widgets::info_badge(ui, &p, &s.cache_badge, &s.cache_info) {
+                    ui.add(egui::Label::new(egui::RichText::new(&s.cache_info).weak()).wrap());
                 }
-                let clear = super::widgets::tool_text(ui, &p, &s.clear_caches).clicked();
-                let id = Id::new("settings_cache_usage");
-                let cached = ctx.data(|data| data.get_temp::<String>(id));
-                let label = if !clear && let Some(label) = cached {
-                    label
-                } else {
-                    let result = if clear {
-                        runner::clear_build_caches().and_then(|_| runner::cache_usage())
+                ui.horizontal_wrapped(|ui| {
+                    use crate::compiler::runner;
+                    if super::widgets::tool_text(ui, &p, &s.clean_build).clicked() {
+                        *result = Some(SettingsAction::ClearProject);
+                    }
+                    let clear = super::widgets::tool_text(ui, &p, &s.clear_caches).clicked();
+                    let id = Id::new("settings_cache_usage");
+                    let cached = ctx.data(|data| data.get_temp::<String>(id));
+                    let label = if !clear && let Some(label) = cached {
+                        label
                     } else {
-                        runner::cache_usage()
+                        let result = if clear {
+                            runner::clear_build_caches().and_then(|_| runner::cache_usage())
+                        } else {
+                            runner::cache_usage()
+                        };
+                        let label = match result {
+                            Ok(bytes) => format!(
+                                "{}: {:.1} {}",
+                                s.cache_usage,
+                                bytes as f64 / 1048576.,
+                                s.cache_unit
+                            ),
+                            Err(error) => format!("{}: {}", s.cache_error, error),
+                        };
+                        ctx.data_mut(|data| data.insert_temp(id, label.clone()));
+                        label
                     };
-                    let label = match result {
-                        Ok(bytes) => format!(
-                            "{}: {:.1} {}",
-                            s.cache_usage,
-                            bytes as f64 / 1048576.,
-                            s.cache_unit
-                        ),
-                        Err(error) => format!("{}: {}", s.cache_error, error),
-                    };
-                    ctx.data_mut(|data| data.insert_temp(id, label.clone()));
-                    label
-                };
-                ui.weak(label);
-            });
-        }
-        toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
-    });
-    if c.has(Module::Images) {
+                    ui.weak(label);
+                });
+            }
+            toggle(ui, &s.auto_prune_build_cache, &mut c.auto_prune_build_cache);
+        });
+    }
+    if advanced(ui, &p, Tab::Compilation) && c.has(Module::Images) {
         images(ui, c, s);
     }
     if c.has(Module::Fast) {
@@ -1672,13 +1700,13 @@ fn fast_mode(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 (PageView::Beside, "Page beside the code"),
             ],
         );
+        if !advanced(ui, &p, Tab::Compilation) {
+            return;
+        }
         if c.page_view != PageView::Off {
             row(ui, "Characters per line", |ui| {
                 ui.add(egui::DragValue::new(&mut c.page_columns).range(40..=200));
             });
-        }
-        if !advanced(ui, &p) {
-            return;
         }
         for (label, value) in [
             (&s.equation_alignment, &mut c.equation_alignment),
@@ -1783,6 +1811,9 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             },
         );
     });
+    if !advanced(ui, &p, Tab::Latex) {
+        return;
+    }
     card(ui, &p, "Speed", |ui| {
         toggle(ui, &s.precompile_preamble, &mut c.precompile_preamble);
         if c.has(Module::Tikz) {
@@ -1799,20 +1830,18 @@ fn latex(ui: &mut Ui, c: &mut Config, s: &Strings) {
             );
         });
     }
-    if advanced(ui, &p) {
-        card(ui, &p, &s.draft_options, |ui| {
-            toggles(
-                ui,
-                vec![
-                    (&s.draft_show_images, &mut c.draft_show_images),
-                    (&s.draft_show_tikz, &mut c.draft_show_tikz),
-                    (&s.draft_show_tables, &mut c.draft_show_tables),
-                    (&s.draft_show_listings, &mut c.draft_show_listings),
-                    (&s.draft_resolve_references, &mut c.draft_resolve_references),
-                ],
-            );
-        });
-    }
+    card(ui, &p, &s.draft_options, |ui| {
+        toggles(
+            ui,
+            vec![
+                (&s.draft_show_images, &mut c.draft_show_images),
+                (&s.draft_show_tikz, &mut c.draft_show_tikz),
+                (&s.draft_show_tables, &mut c.draft_show_tables),
+                (&s.draft_show_listings, &mut c.draft_show_listings),
+                (&s.draft_resolve_references, &mut c.draft_resolve_references),
+            ],
+        );
+    });
     if !c.has(Module::Images) {
         return;
     }
@@ -1919,6 +1948,12 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
                 &mut c.typst_program,
                 "Detected automatically",
             );
+            if query(ui).is_empty() {
+                ui.weak(tr("Fast Mode is not available for Typst; with compilation on save, its PDF serves as the preview."));
+            }
+            if !advanced(ui, &p, Tab::Markup) {
+                return;
+            }
             text_row(
                 ui,
                 "Fonts folder (--font-path)",
@@ -1944,9 +1979,6 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
                 ],
             );
             text_row(ui, "Features (--features)", &mut c.typst_features, "None");
-            if query(ui).is_empty() {
-                ui.weak(tr("Fast Mode is not available for Typst; with compilation on save, its PDF serves as the preview."));
-            }
         });
     }
     if !c.has(Module::MarkdownPdf) {
@@ -1971,6 +2003,9 @@ fn typst_and_markdown(ui: &mut Ui, c: &mut Config) {
             &mut c.markdown_style,
             &super::status_bar::MARKDOWN_STYLES.map(|(id, name)| (id, tr(name))),
         );
+        if !advanced(ui, &p, Tab::Markup) {
+            return;
+        }
         text_row(
             ui,
             "Custom appearance file",
@@ -2001,6 +2036,9 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             &mut c.pdf_view_mode,
             &[("single", &s.pdf_single), ("continuous", &s.pdf_continuous)],
         );
+        if !advanced(ui, &p, Tab::Pdf) {
+            return;
+        }
         toggle(ui, &s.pdf_border, &mut c.pdf_show_border);
         choice(
             ui,
@@ -2012,9 +2050,6 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 ("hidden", tr("Hidden")),
             ],
         );
-        if !advanced(ui, &p) {
-            return;
-        }
         choice(
             ui,
             &s.pdf_strip,
@@ -2040,9 +2075,11 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 ),
             ],
         );
-        row(ui, "Color that marks the word", |ui| {
-            ui.color_edit_button_srgba_unmultiplied(&mut c.synctex_color);
-        });
+        if advanced(ui, &p, Tab::Pdf) {
+            row(ui, "Color that marks the word", |ui| {
+                ui.color_edit_button_srgba_unmultiplied(&mut c.synctex_color);
+            });
+        }
     });
     card(ui, &p, &s.pdf_colors, |ui| {
         picker(
@@ -2060,7 +2097,9 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
                 (&s.invert_colors, &mut c.pdf_invert_colors),
             ],
         );
-
+        if !advanced(ui, &p, Tab::Pdf) {
+            return;
+        }
         for (label, color, follow) in [
             (
                 &s.foreground,
@@ -2093,7 +2132,7 @@ fn pdf(ui: &mut Ui, c: &mut Config, s: &Strings) {
             ui.color_edit_button_srgba_unmultiplied(&mut c.pdf_selection_color);
         });
     });
-    if advanced(ui, &p) {
+    if advanced(ui, &p, Tab::Pdf) {
         card(ui, &p, &s.canvas, |ui| {
             toggle(ui, &s.match_theme, &mut c.pdf_canvas_match_theme);
             if !c.pdf_canvas_match_theme {
@@ -2144,6 +2183,13 @@ pub enum Tab {
     Git,
     Ai,
     Collaboration,
+}
+
+impl Tab {
+    /// Its name in `config.toml`.
+    fn key(self) -> String {
+        format!("{self:?}").to_lowercase()
+    }
 }
 
 /// Each tab: the icon, the name and whether its module is awake.
@@ -2334,6 +2380,9 @@ pub fn show(
                         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
                         if !searching && *tab != Tab::Collaboration {
                             ui.data_mut(|d| d.remove::<bool>(Id::new(IP_VISIBLE)));
+                        }
+                        if !searching {
+                            advanced_switch(ui, c, *tab);
                         }
                         for (page, ..) in tabs.iter().filter(|(own, ..)| searching || own == tab) {
                             match page {
