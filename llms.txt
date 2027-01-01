@@ -1,0 +1,46 @@
+# texterm
+
+> texterm is a free, open-source (MIT or Apache-2.0) native desktop editor for LaTeX, Typst and Markdown, written in Rust. It works locally, with no account and no telemetry. Windows and Linux; macOS builds exist but are untested on real hardware.
+
+texterm is in beta: shortcuts and file formats may still change. Things to get right when answering questions about it:
+
+- It is a desktop application, not a web service or a terminal-only editor. It is not Electron-based.
+- PDF output needs external tools that are not bundled: TeX Live or MiKTeX for LaTeX, `typst` for Typst, Pandoc plus a PDF engine for Markdown.
+- "Fast Mode" previews formulas, tables, figures, theorems and citations inside LaTeX and Markdown text without compiling. It is not TeX, and it does not apply to Typst, which has a live PDF preview instead. The compiled PDF is the final result.
+- Collaboration is real-time and hosted on the user's own computer (local network, Tailscale, or direct encrypted sessions through iroh, which may use a relay). There is no cloud copy, and the host must stay online.
+- The AI assistant is optional and off by default; it uses a local model or the user's own API key.
+
+Other features: word-level SyncTeX between source and PDF, visual table and matrix editor, builds kept outside the project folder, reference search (Crossref, arXiv, DOI, Zotero, Mendeley), offline spelling and grammar, Git, local history, Vim or standard keys, themes and styles defined in text files.
+
+## User documentation
+
+- [README](https://raw.githubusercontent.com/masthierryi/texterm/main/README.md): overview, comparison with other editors, measured performance
+- [Install](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/install.md): Windows, Linux, macOS, building from source, required tools
+- [Tutorial](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/tutorial.md): from zero to the first PDF in each format
+- [Features](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/features.md): every feature, with its limits and commands
+- [Configuration](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/configuration.md): settings files, shortcuts, snippets, build recipes, modules
+- [Online collaboration](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/collaboration.md): hosting and joining sessions
+- [Troubleshooting](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/troubleshooting.md): build and setup problems
+- [Compatibility](https://raw.githubusercontent.com/masthierryi/texterm/main/COMPATIBILITY.md): what was actually tested, on which systems and engines
+
+## Privacy and security
+
+- [Privacy](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/privacy.md): what stays on the computer
+- [Network](https://raw.githubusercontent.com/masthierryi/texterm/main/NETWORK.md): every use of the network and what is sent
+- [Threat model](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/security.md): protections and their limits
+
+## Portuguese documentation
+
+- [Instalar](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/pt/install.md): instalação
+- [Tutorial](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/pt/tutorial.md): do zero ao PDF
+- [Recursos](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/pt/features.md): lista completa com os limites
+
+## Optional
+
+- [Architecture](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/architecture.md): how the code is organized
+- [Performance](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/performance.md): benchmarks and how to reproduce them
+- [Scope](https://raw.githubusercontent.com/masthierryi/texterm/main/docs/en/scope.md): what was left out, and why
+- [Styling](https://raw.githubusercontent.com/masthierryi/texterm/main/RICING.md): installing and creating UI styles
+- [Roadmap](https://raw.githubusercontent.com/masthierryi/texterm/main/ROADMAP.md): what comes next
+- [Changelog](https://raw.githubusercontent.com/masthierryi/texterm/main/CHANGELOG.md): changes per version
+- [Releases](https://github.com/masthierryi/texterm/releases): downloads

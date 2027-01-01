@@ -41,7 +41,7 @@
 
 > **Coming from TeXstudio?** You already enjoy a dedicated LaTeX editor, but you also write in Typst and Markdown and would like a consistent experience across all three formats.
 
-> **Coming from Vim + Zathura?** You a minimal interface. You want Vim keybindings alongside integrated previews, visual tools and project management.
+> **Coming from Vim + Zathura?** You want a minimal interface. You want Vim keybindings alongside integrated previews, visual tools and project management.
 
 ## How does texterm compare?
 
@@ -62,39 +62,39 @@
 
 **Legend:** ✅ native/complete · ◐ partial/extension/experimental · — not available.
 
-# Features
+## Features
 
-## Improved SyncTex 
+### Improved SyncTeX
 
-Double-click a word in the PDF and the cursor goes to that word. Not to its line: to the word. It works the other way too, and [99.8 % of the words land exactly](docs/en/performance.md#jumps), measured with real TeX.
+Double-click a word in the PDF and the cursor goes to that word. Not to its line: to the word. It works the other way too, and [99.8% of the words land exactly](docs/en/performance.md#jumps), measured with real TeX.
 
 ![Jumping between the PDF and the text](assets/screenshots/jumps.gif)
 
-## Table and matrix visual editor
+### Visual table and matrix editor
 
 Paste from a spreadsheet, merge cells, align with a click. The code comes out in LaTeX, Typst or Markdown, and a table already in your document can also be edited visually.
 
 ![The table editor](assets/screenshots/tables.gif)
 
-## Online collab
+### Online collaboration
 
-Send an invite. The computers find each other and talk encrypted from end to end, through [iroh](https://iroh.computer). There is no server of ours: it is your computer. Who has the link knocks, and you open the door. A guest without TeX can ask the host to compile. It also supports connection via TailScale and local-host network. 
+Send an invite. The computers find each other and talk encrypted from end to end, through [iroh](https://iroh.computer). There is no server of ours: it is your computer. Who has the link knocks, and you open the door. A guest without TeX can ask the host to compile. It also supports connection via Tailscale and local-host network.
 
 ![Two people in the same text](assets/screenshots/session.gif)
 
-## Out-of-Source Compiling and Multi-Layer Caching 
+### Out-of-source builds and caching
 
-Keeps project directories clean by isolating all auxiliary artifacts  inside `%LOCALAPPDATA%\texterm\build\<project_hash>\` and copying only `<main>.pdf` back. Support multi-engine reciepes (`xe`, `Lua`, `pdf` - latex). Pre-compiled pramble, TikZ externalization, MiKTeX auto-install packages. Typst live compilation and markdown to pdf.
+Keeps project directories clean by isolating all auxiliary artifacts  inside `%LOCALAPPDATA%\texterm\build\<project_hash>\` and copying only `<main>.pdf` back. Support multi-engine recipes (`xe`, `Lua`, `pdf` - latex). Pre-compiled preamble, TikZ externalization, MiKTeX auto-install packages. Typst live compilation and markdown to pdf.
 
 ![Typst while typing](assets/screenshots/typst.gif)
 
-## It is yours
+### Styles and customization
 
 Styles for ricers, more than thirty color themes, Vim or standard keys, panels on any side. Shortcuts, snippets, templates and recipes are text files, reloaded when you save them. And you can [install a style or build your own](RICING.md) without compiling: each one is a ZIP of text files, imported in Settings. Check [available styles](styles/README.md).
 
 ![Changing the style](assets/screenshots/styles.gif)
 
-## And the rest of a thesis
+### Writing and project tools
 
 - **References** from Crossref, arXiv, DOI, Zotero and Mendeley, cited from the same window.
 - **Checks while you type**: what does not close, the label nobody defined, the package that is missing.
@@ -145,7 +145,7 @@ A virtual machine with 2 cores and no graphics card; on your computer, what depe
 | Processor while idle | 0 % |
 | A letter in Fast Mode, in a chapter of 681 lines | 0.8 ms |
 | Preview of a Typst document of 200 sections, after a save | 0.12 s |
-| A word in the PDF back to the same word in the text, in LaTeX | 99.8 % right |
+| A word in the PDF back to the same word in the text, in LaTeX | 99.8% right |
 | The program, on Linux | 58 MB |
 
 ## What to know before

@@ -1,4 +1,4 @@
-# texterm — UI Styles
+# texterm — UI styles
 
 Optional UI style packages for [texterm](https://github.com/masthierryi/texterm).
 
@@ -25,7 +25,7 @@ program directory. The original ZIP is left unchanged.
 
 ---
 
-## Built-in Defaults
+## Built-in defaults
 
 Code and TUI ship inside the binary from `crates/interface/data/`. Optional styles use the same package format in `styles/<id>/`. Edit the folder and run `python3 tools/styles.py` to regenerate its ZIP. See [RICING.md](../RICING.md) for the format.
 
@@ -47,7 +47,7 @@ Compact IDE / VS Code-inspired layout with framed panes, integrated tabs, crisp 
 
 ---
 
-## Additional Styles
+## Additional styles
 
 Download the ZIP for each style and import it via **Settings > Appearance > Import Style**.
 
@@ -95,7 +95,7 @@ VS Code-inspired framed panes, tab integration with the active pane, proportiona
 
 ---
 
-## Creating Your Own Style
+## Creating your own style
 
 Check [CUSTOMIZING.md](../../CUSTOMIZING.md)
 

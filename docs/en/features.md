@@ -36,7 +36,8 @@ does not have is dimmed.
 
 *Limit:* the checks stay silent when they cannot be sure, such as with a class they do not know.
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -69,6 +70,8 @@ does not have is dimmed.
 | **Edit dictionary** | **File** | The words that you accept. | No |
 | **Edit Snippets** | **File** | The short words that become longer text. | No |
 
+</details>
+
 ### Inserting
 
 | Feature | How to open | What it does | Goes online? |
@@ -81,7 +84,7 @@ does not have is dimmed.
 | **Paste Image from Clipboard** | **Insert**, `Ctrl+Alt+V` | Saves the picture and writes its figure. | No |
 | **Edit drawing in another program** | **Insert** | The TikZ or CeTZ drawing at the cursor, in another program, such as TikZiT, which [you install apart](configuration.md#drawings). | No |
 
-<details>
+<details markdown="1">
 <summary><b>Vim keys</b></summary>
 
 <a id="command-vim"></a>
@@ -108,7 +111,7 @@ expression is looked for as it was typed, so `/\section` and `/\begin{` find the
 
 </details>
 
-<details>
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
 ### Editor
@@ -229,7 +232,8 @@ for long readings, and a window of its own for a second monitor. Compiling again
 documents that were not used to adjust it: 99.80 % exact from the PDF to the text, 99.88 % the other
 way. In Typst and Markdown, about 96 % in 36 documents.
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -242,7 +246,9 @@ way. In Typst and Markdown, about 96 % in 36 documents.
 | **PDF in its own window** | **View** | For a second monitor. | No |
 | **Show in the PDF** | `Ctrl+Alt+J`, or the right button on the text | Goes to the word under the cursor. A double click in the PDF comes back. | No |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
 ### Fast Mode
@@ -290,7 +296,8 @@ way. In Typst and Markdown, about 96 % in 36 documents.
   whole log beside.
 - Typst keeps its program open, and the wait before each build follows what the document costs.
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -306,7 +313,9 @@ way. In Typst and Markdown, about 96 % in 36 documents.
 | **Next problem** | `Alt+F8` | Goes to the next one in the text. | No |
 | **Previous problem** | `Shift+Alt+F8` | Goes to the one before. | No |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
 ### Compile
@@ -363,7 +372,8 @@ way. In Typst and Markdown, about 96 % in 36 documents.
 *Limit:* Mendeley, the people of GitHub, GitLab and Gitea, and the gallery were tested against
 imitations of those services, not against real accounts.
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -385,7 +395,9 @@ imitations of those services, not against real accounts.
 | **Project Tree** | **View**, `Ctrl+Shift+E` | The files: creating, renaming, moving, filtering and showing in the folder of the system. | No |
 | **Quit** | **File**, `Ctrl+Q` | Closes the program, and asks about what was not saved. | No |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
 ### Files and saving
@@ -419,12 +431,13 @@ imitations of those services, not against real accounts.
 ## Working together
 
 The same text at the same time, with cursors, margin comments, suggestions, chat and, if the host
-allows it, builds for who has no TeX. No account, and no server of ours. See [Online collab](collaboration.md).
+allows it, builds for who has no TeX. No account, and no server of ours. See [Online collaboration](collaboration.md).
 
 - **Git** (`F10`): changes, commits, branches, history, conflicts and synchronization; and who has
   access to the repository on GitHub, GitLab, Gitea and Forgejo.
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -436,10 +449,12 @@ allows it, builds for who has no TeX. No account, and no server of ours. See [On
 | **Git Panel** | **Tools**, `F10` | Changes, commits, branches, history and conflicts. | Only fetch, pull and push, to the remote of the repository |
 | **People with access** | In the Git panel | Who may read or write the repository, inviting and removing. | Yes, to the server of the repository |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
-### Online collab
+### Online collaboration
 - **Use:** wake the module, then **Tools > Host / Collaboration Settings** or **Join Hosted Project**.
   [Step by step](collaboration.md).
 - **Options:** `collab_bind_mode` (`Localhost`, `Tailscale`, `Direct`), `collab_port` (8420), `collab_logins`,
@@ -475,7 +490,8 @@ with a local model ([Ollama](https://ollama.com)) or a service that speaks the A
 
 *Limit:* tested against an imitation server, not with real models.
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -483,7 +499,9 @@ with a local model ([Ollama](https://ollama.com)) or a service that speaks the A
 | **AI completion** | **Tools**; `Alt+\` asks for one now | Suggests how the sentence goes on. `Tab` accepts. | As above |
 | **Explain with AI** | On a problem | Asks about an error of the build. | As above |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
 ### AI
@@ -507,7 +525,8 @@ and optional sounds.
 
 ![The terminal style](../../assets/screenshots/tui.png)
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -533,7 +552,9 @@ and optional sounds.
 | **Toggle right side** | `F4` | The same, at the right. | No |
 | **Always on Top** | **View** | Keeps the window over the others. | No |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>How it works, and its options</b></summary>
 
 ### Styles
@@ -582,7 +603,8 @@ and optional sounds.
 
 ## Help and command line
 
-### Commands
+<details markdown="1">
+<summary><b>Commands</b></summary>
 
 | Feature | How to open | What it does | Goes online? |
 | --- | --- | --- | --- |
@@ -592,6 +614,8 @@ and optional sounds.
 | **Interface & PDF Cheatsheet** | **Help** | The keys of the panels and of the PDF. | No |
 | **Compilers and installation** | **Help** | Which programs each format needs. | No |
 | **About texterm** | **Help** | The version, the licenses and the source code. | Only a click on a link, which opens the browser |
+
+</details>
 
 ### Command line
 - **Use:** `texterm FILE` or `texterm FOLDER`.

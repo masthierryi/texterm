@@ -8,7 +8,7 @@
 | 🎓 | [Tutorial](en/tutorial.md): from zero to a PDF | [Tutorial](pt/tutorial.md): do zero ao PDF |
 | ✨ | [Features](en/features.md), with the limits of each | [Recursos](pt/features.md), com os limites de cada um |
 | 🎛️ | [Configuration](en/configuration.md) | [Configuração](pt/configuration.md) |
-| 👥 | [Online collab](en/collaboration.md) | [Colaboração online](pt/collaboration.md) |
+| 👥 | [Online collaboration](en/collaboration.md) | [Colaboração online](pt/collaboration.md) |
 | 🔒 | [Privacy and network](en/privacy.md) | [Privacidade e rede](pt/privacy.md) |
 | 🩹 | [Troubleshooting](en/troubleshooting.md) | [Problemas](pt/troubleshooting.md) |
 

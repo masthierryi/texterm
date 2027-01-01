@@ -7,6 +7,9 @@ defaults:
   - scope: { path: "" }
     values: { layout: default }
 
+plugins:
+  - jekyll-sitemap
+
 # The menu at the side: page, name and color. The pages of `code` exist only in English.
 menu:
   en:
@@ -14,7 +17,7 @@ menu:
     - [tutorial, Tutorial, "#1a7f64"]
     - [features, Features, "#3067f0"]
     - [configuration, Configuration, "#3067f0"]
-    - [collaboration, Online collab, "#7a4fd0"]
+    - [collaboration, Online collaboration, "#7a4fd0"]
     - [privacy, Privacy, "#c4483b"]
     - [troubleshooting, Troubleshooting, "#b8651b"]
   pt:

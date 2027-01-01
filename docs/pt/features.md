@@ -36,7 +36,8 @@ formato não tem aparece apagado.
 
 *Limite:* a verificação se cala quando não tem certeza, como em uma classe que não conhece.
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -69,6 +70,8 @@ formato não tem aparece apagado.
 | **Editar dicionário** | **Arquivo** | As palavras que você aceita. | Não |
 | **Editar snippets** | **Arquivo** | As palavras curtas que viram um texto maior. | Não |
 
+</details>
+
 ### Inserir
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
@@ -81,7 +84,7 @@ formato não tem aparece apagado.
 | **Colar imagem da área de transferência** | **Inserir**, `Ctrl+Alt+V` | Salva a imagem e escreve a figura. | Não |
 | **Editar desenho em outro programa** | **Inserir** | O desenho em TikZ ou CeTZ sob o cursor, em outro programa, como o TikZiT, que [você instala à parte](configuration.md#desenhos). | Não |
 
-<details>
+<details markdown="1">
 <summary><b>Teclas do Vim</b></summary>
 
 <a id="command-vim"></a>
@@ -108,7 +111,7 @@ como expressão é procurado como foi digitado, e assim `/\section` e `/\begin{`
 
 </details>
 
-<details>
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### Editor
@@ -229,7 +232,8 @@ para leituras longas, e uma janela própria para um segundo monitor. Compilar de
 documentos que não serviram de ajuste: 99,80 % exatos do PDF para o texto e 99,88 % no outro
 sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -242,7 +246,9 @@ sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 | **PDF em janela separada** | **Exibir** | Para um segundo monitor. | Não |
 | **Mostrar no PDF** | `Ctrl+Alt+J` ou o botão direito no texto | Vai à palavra sob o cursor. Dois cliques no PDF fazem a volta. | Não |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### Modo Rápido
@@ -291,7 +297,8 @@ sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 - O Typst mantém o programa aberto, e a espera antes de cada compilação segue o que o documento
   custa.
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -307,7 +314,9 @@ sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 | **Próximo problema** | `Alt+F8` | Vai ao próximo no texto. | Não |
 | **Problema anterior** | `Shift+Alt+F8` | Vai ao anterior. | Não |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### Compilação
@@ -364,7 +373,8 @@ sentido. Em Typst e Markdown, cerca de 96 % em 36 documentos.
 *Limite:* o Mendeley, as pessoas do GitHub, GitLab e Gitea, e a galeria foram testados contra
 imitações desses serviços, e não com contas reais.
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -386,7 +396,9 @@ imitações desses serviços, e não com contas reais.
 | **Árvore do projeto** | **Exibir**, `Ctrl+Shift+E` | Os arquivos: criar, renomear, mover, filtrar e mostrar na pasta do sistema. | Não |
 | **Sair** | **Arquivo**, `Ctrl+Q` | Fecha o programa e pergunta sobre o que não foi salvo. | Não |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### Arquivos e gravação
@@ -426,7 +438,8 @@ permitir, compilação para quem não tem TeX. Sem conta e sem servidor nosso. V
 - **Git** (`F10`): mudanças, commits, ramos, histórico, conflitos e sincronização; e quem tem acesso
   ao repositório no GitHub, GitLab, Gitea e Forgejo.
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -438,7 +451,9 @@ permitir, compilação para quem não tem TeX. Sem conta e sem servidor nosso. V
 | **Painel do Git** | **Ferramentas**, `F10` | Mudanças, commits, ramos, histórico e conflitos. | Só buscar, receber e enviar, com o remoto do repositório |
 | **Pessoas com acesso** | No painel do Git | Quem pode ler ou gravar no repositório, com convite e remoção. | Sim, para o servidor do repositório |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### Colaboração online
@@ -477,7 +492,8 @@ com um modelo local ([Ollama](https://ollama.com)) ou um serviço que fale a API
 
 *Limite:* testada contra um servidor simulado, e não com modelos reais.
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -485,7 +501,9 @@ com um modelo local ([Ollama](https://ollama.com)) ou um serviço que fale a API
 | **Sugestão de IA** | **Ferramentas**; `Alt+\` pede uma agora | Sugere a continuação da frase. `Tab` aceita. | Como acima |
 | **Explicar com a IA** | Em um problema | Pergunta sobre um erro da compilação. | Como acima |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### IA
@@ -509,7 +527,8 @@ e sons opcionais.
 
 ![O estilo de terminal](../../assets/screenshots/tui.png)
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -535,7 +554,9 @@ e sons opcionais.
 | **Alternar o lado direito** | `F4` | O mesmo, à direita. | Não |
 | **Sempre no topo** | **Exibir** | Mantém a janela sobre as outras. | Não |
 
-<details>
+</details>
+
+<details markdown="1">
 <summary><b>Como funciona, e suas opções</b></summary>
 
 ### Estilos
@@ -583,7 +604,8 @@ e sons opcionais.
 
 ## Ajuda e linha de comando
 
-### Comandos
+<details markdown="1">
+<summary><b>Comandos</b></summary>
 
 | Recurso | Como abrir | O que faz | Usa a rede? |
 | --- | --- | --- | --- |
@@ -593,6 +615,8 @@ e sons opcionais.
 | **Guia da interface e do PDF** | **Ajuda** | As teclas dos painéis e do PDF. | Não |
 | **Compiladores e instalação** | **Ajuda** | Quais programas cada formato precisa. | Não |
 | **Sobre o texterm** | **Ajuda** | A versão, as licenças e o código-fonte. | Só um clique em um link, que abre o navegador |
+
+</details>
 
 ### Linha de comando
 - **Usar:** `texterm ARQUIVO` ou `texterm PASTA`.

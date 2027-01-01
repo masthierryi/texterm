@@ -1,4 +1,4 @@
-# Online collab
+# Online collaboration
 
 Edit the same project in a live texterm session. The host runs the session on their computer and
 guests join with an invite. Everyone uses texterm. The host must remain online while guests connect.
