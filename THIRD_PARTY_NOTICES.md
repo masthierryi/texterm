@@ -330,10 +330,10 @@ The files named above are in `licenses/` of each package, and in `crates/interfa
 - x11rb 0.13.2 — Copyright 2019 x11rb Contributers
 - x11rb-protocol 0.13.2 — Copyright 2019 x11rb Contributers
 - xkeysym 0.2.1 — Copyright (c) 2022-2023 John Nunley
-- zbus 5.19.2 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+- zbus 5.19.3 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zbus-lockstep 0.5.2
 - zbus-lockstep-macros 0.5.2
-- zbus_macros 5.19.2 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
+- zbus_macros 5.19.3 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zbus_names 4.3.5 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zbus_xml 5.2.1 — Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 - zcheapstr 1.4.0 — Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
