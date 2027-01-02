@@ -344,7 +344,7 @@ fn format_selector(ui: &mut egui::Ui, config: &Config, format: &mut Format) -> b
 
 fn shown_code(way: &Way, format: Format) -> String {
     let insertion = insertion(way, format);
-    let notes = insertion.dependency_notes(format);
+    let notes = insertion.dependency_notes();
     let text = insertion.text;
     let code = if way.is_math {
         format!("${text}$")
@@ -392,7 +392,7 @@ fn code(ui: &mut egui::Ui, config: &Config, way: &Way, format: Format) {
         Format::Latex | Format::Plain => Syntax::Latex,
     };
     let example = insertion(way, format);
-    let notes = example.dependency_notes(format);
+    let notes = example.dependency_notes();
     let shown = shown_code(way, format);
     let text = shown.strip_prefix(&notes).unwrap_or(&shown);
     let p = crate::theme::palette(config);
@@ -749,6 +749,15 @@ fn examples_expand_fields_and_mark_renderer_specific_markdown() {
     assert_eq!(expanded.text, "frac(a, b)");
     assert!(expanded.fields.iter().any(|(n, _)| *n == 1));
     assert!(expanded.fields.iter().any(|(n, _)| *n == 2));
+    // Who changes the index of a sum or the variable of an integral changes it everywhere.
+    for format in FORMATS {
+        for (query, field) in [("sum", 1), ("integral", 4)] {
+            let template = insertion(search(query, format)[0], format).template;
+            let expanded = crate::snippets::parser::render_template(&template.unwrap(), 0);
+            let count = expanded.fields.iter().filter(|(n, _)| *n == field).count();
+            assert_eq!(count, 2, "{query} {format:?}");
+        }
+    }
     for way in WAYS.iter().filter(|way| !way.renderer.is_empty()) {
         assert!(matches!(way.renderer, "math" | "pandoc"), "{}", way.title);
         assert!(!way.codes[2].is_empty(), "{}", way.title);

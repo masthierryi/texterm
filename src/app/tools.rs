@@ -296,13 +296,19 @@ impl Texterm {
         }
     }
 
-    /// Puts the code over the selection, with dependency instructions above it.
+    /// Puts the code over the selection, with the packages it needs. The writing helper
+    /// writes them as notes above its code.
     pub(super) fn insert(&mut self, insertion: Insertion) {
+        self.completion = None;
         let buffer = &mut self.buffers[self.active];
-        let notes = insertion.dependency_notes(buffer.format());
+        let mut notes = insertion.dependency_notes();
         let mut range = buffer.selected();
         let is_math =
             crate::editor::syntax::place(buffer, range.start) == crate::editor::syntax::Place::Math;
+        // A formula that is already there has its renderer, and the note would split it.
+        if is_math && insertion.format == Some(Format::Markdown) {
+            notes.clear();
+        }
         let is_template = insertion.template.is_some();
         let mut text = insertion.template.unwrap_or(insertion.text);
         let mut cursor = insertion.cursor;
@@ -357,6 +363,11 @@ impl Texterm {
             buffer.move_to(range.start + end, false);
         }
         self.reveal_cursor = true;
+        if insertion.format.is_none() {
+            for package in insertion.packages {
+                self.require_package(package);
+            }
+        }
     }
 
     /// Adds a `\\usepackage` to the document that has the preamble.

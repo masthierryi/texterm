@@ -265,6 +265,7 @@ fn typst_dependencies_are_included_without_editing_existing_imports() {
     app.insert(crate::ui::tools::Insertion {
         text: "#cetz.canvas({})".into(),
         imports: vec!["@preview/cetz:0.3.1"],
+        format: Some(Format::Typst),
         ..Default::default()
     });
     let text = app.active().rope().to_string();
@@ -286,6 +287,7 @@ fn helper_fields_follow_dependency_notes_and_mirror_edits() {
     app.insert(crate::ui::tools::Insertion {
         template: Some("${1:x} + ${2:y} = $1$0".into()),
         packages: vec!["amsmath"],
+        format: Some(Format::Latex),
         ..Default::default()
     });
     let selected = app.active().selected();
@@ -308,6 +310,7 @@ fn dependency_notes_do_not_require_a_document_preamble() {
     app.insert(crate::ui::tools::Insertion {
         text: "example".into(),
         packages: vec!["amsmath", "graphicx"],
+        format: Some(Format::Latex),
         ..Default::default()
     });
     let text = app.active().rope().to_string();
@@ -316,6 +319,27 @@ fn dependency_notes_do_not_require_a_document_preamble() {
         "text\n% \\usepackage{amsmath} % add this to the preamble\n% \\usepackage{graphicx} % add this to the preamble\nexample"
     );
     assert!(app.notices.is_none());
+}
+
+#[test]
+fn helper_keeps_a_markdown_formula_whole_and_closes_the_completion() {
+    let (_, mut app) = bare_app(Config::default());
+    let source = "é 🙂 $x + $";
+    app.buffers[0] = DocumentBuffer::new(Some("a.md".into()), BufferKind::Document, source);
+    app.buffers[0].move_to(source.chars().count() - 1, false);
+    let mut typed = DocumentBuffer::new(None, BufferKind::Document, "\\begin{ali");
+    typed.move_to(typed.len(), false);
+    app.completion = crate::editor::autocomplete::Completion::environment(&typed);
+    assert!(app.completion.is_some());
+    app.insert(crate::ui::tools::Insertion {
+        template: Some("\\frac{${1:a}}{${2:b}}$0".into()),
+        format: Some(Format::Markdown),
+        renderer: "math",
+        is_math: true,
+        ..Default::default()
+    });
+    assert_eq!(app.active().rope().to_string(), "é 🙂 $x + \\frac{a}{b}$");
+    assert!(app.completion.is_none());
 }
 
 #[test]
@@ -512,6 +536,8 @@ fn helper_remembers_the_last_document_format_for_plain_files() {
         fs::write(&path, "").unwrap();
         assert!(app.open_project_file(path));
         assert_eq!(app.helper_format(), expected, "{name}");
+        // The key and the menu open it there too, as the tab does.
+        app.action(Action::WritingHelper, &ctx);
+        assert_eq!(app.info.take(), Some(Action::WritingHelper), "{name}");
     }
-    drop(ctx);
 }

@@ -24,7 +24,7 @@ pub struct Insertion {
     pub text: String,
     /// How many characters from the beginning of `text` to where the cursor should stop.
     pub cursor: Option<usize>,
-    /// Added to the preamble when it is missing.
+    /// Added to the preamble when it is missing. The writing helper only tells them.
     pub packages: Vec<&'static str>,
     /// Typst packages to import once in the document.
     pub imports: Vec<&'static str>,
@@ -32,29 +32,31 @@ pub struct Insertion {
     pub is_math: bool,
     /// Optional template using the snippet engine's field syntax.
     pub template: Option<String>,
-    /// The format selected in Writing Helper, which may differ from the open file.
+    /// The format of the writing helper, which may differ from the open file. The other
+    /// tools leave it empty.
     pub format: Option<Format>,
     /// Markdown renderer required by this example, if any.
     pub renderer: &'static str,
 }
 
 impl Insertion {
-    /// Instructions to place above the snippet when it is copied or inserted.
-    pub fn dependency_notes(&self, format: Format) -> String {
+    /// What the writing helper places above its code when it is copied or inserted.
+    pub fn dependency_notes(&self) -> String {
         let mut notes = String::new();
-        match self.format.unwrap_or(format) {
-            Format::Latex | Format::Plain => {
+        match self.format {
+            None => {}
+            Some(Format::Latex | Format::Plain) => {
                 for package in &self.packages {
                     notes += &format!("% \\usepackage{{{package}}} % add this to the preamble\n");
                 }
             }
-            Format::Typst => {
+            Some(Format::Typst) => {
                 for package in &self.imports {
                     notes +=
                         &format!("// #import \"{package}\" // add this to the document preamble\n");
                 }
             }
-            Format::Markdown => match self.renderer {
+            Some(Format::Markdown) => match self.renderer {
                 "math" => notes += "<!-- Requires Markdown math support. -->\n",
                 "pandoc" => notes += "<!-- Requires Pandoc Markdown extensions. -->\n",
                 _ => {}

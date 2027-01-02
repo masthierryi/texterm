@@ -427,12 +427,9 @@ impl Action {
             Self::TextColor | Self::Extract | Self::DrawOutside => {
                 matches!(format, Format::Latex | Format::Typst)
             }
-            Self::Bold
-            | Self::Italic
-            | Self::Comment
-            | Self::PasteImage
-            | Self::WritingHelper
-            | Self::Tool(_) => format != Format::Plain,
+            Self::Bold | Self::Italic | Self::Comment | Self::PasteImage | Self::Tool(_) => {
+                format != Format::Plain
+            }
             _ => true,
         }
     }

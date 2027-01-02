@@ -513,11 +513,11 @@ sqrt(${1:x})$0
 @? sum summation sigma limits from to series add total soma somatório limites de até série total
 @math
 @latex
-\sum_{${1:i}=1}^{${2:n}} a_i$0
+\sum_{${1:i}=1}^{${2:n}} a_{$1}$0
 @typst
-sum_(${1:i}=1)^${2:n} a_i$0
+sum_(${1:i}=1)^${2:n} a_$1$0
 @markdown
-\sum_{${1:i}=1}^{${2:n}} a_i$0
+\sum_{${1:i}=1}^{${2:n}} a_{$1}$0
 @@ Integral with limits
 @renderer math
 @command int integral
@@ -527,11 +527,11 @@ sum_(${1:i}=1)^${2:n} a_i$0
 @? integral integrate limits from to area calculus integral integrar limites área cálculo
 @math
 @latex
-\int_{${1:a}}^{${2:b}} ${3:f}(${4:x}) \, dx$0
+\int_{${1:a}}^{${2:b}} ${3:f}(${4:x}) \, d$4$0
 @typst
 integral_${1:a}^${2:b} ${3:f}(${4:x}) dif ${4:x}$0
 @markdown
-\int_{${1:a}}^{${2:b}} ${3:f}(${4:x}) \, dx$0
+\int_{${1:a}}^{${2:b}} ${3:f}(${4:x}) \, d$4$0
 @@ Matrix
 @renderer math
 @command pmatrix mat
