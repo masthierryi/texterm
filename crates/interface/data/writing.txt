@@ -1,233 +1,321 @@
 @@ Equations one below the other, aligned
+@renderer math
+@command align aligned
+@title-pt Equações uma abaixo da outra, alinhadas
+@note Use to align successive calculations at the equals signs.
+@? derivation steps align equal signs derivação passos sinais de igualdade
 @? equation equations many several together aligned align stack stacked top above below under over multiline lines steps derivation equal sign equação equações várias juntas alinhadas alinhar empilhar empilhadas cima abaixo embaixo linhas passos dedução igual
+@rank one equation above another
 @$ amsmath
 @latex
 \begin{align}
-  a &= b + c \\
-    &= d□
+  ${1:a} &= ${2:b} + ${3:c} \\
+    &= ${4:d}$0
 \end{align}
 @typst
-$ a &= b + c \
-    &= d□ $
+$ ${1:a} &= ${2:b} + ${3:c} \
+    &= ${4:d}$0 $
 @markdown
 $$
 \begin{aligned}
-  a &= b + c \\
-    &= d□
+  ${1:a} &= ${2:b} + ${3:c} \\
+    &= ${4:d}$0
 \end{aligned}
 $$
 @@ Equations one below the other, centered
+@renderer math
+@command gather gathered
+@title-pt Equações uma abaixo da outra, centralizadas
+@note Use to center several equations without aligning their signs.
+@? centered equations separate lines equações centralizadas linhas separadas
 @? equation equations many several together centered center gather gathered stack stacked top above below under over lines equação equações várias juntas centralizadas centralizar empilhar empilhadas cima abaixo embaixo linhas
 @$ amsmath
 @latex
 \begin{gather}
-  a = b + c \\
-  x = y□
+  ${1:a} = ${2:b} + ${3:c} \\
+  ${4:x} = ${5:y}$0
 \end{gather}
 @typst
-$ a = b + c \
-  x = y□ $
+$ ${1:a} = ${2:b} + ${3:c} \
+  ${4:x} = ${5:y}$0 $
 @markdown
 $$
 \begin{gathered}
-  a = b + c \\
-  x = y□
+  ${1:a} = ${2:b} + ${3:c} \\
+  ${4:x} = ${5:y}$0
 \end{gathered}
 $$
 @@ Several lines under one number
+@command split
+@title-pt Várias linhas com um só número
+@note Use to split a long equation while keeping one number.
+@? long equation wrap line break equação longa quebra de linha
 @? equation long split break lines one single number numbered many together multiline equação longa dividir quebrar linhas único número numerada várias juntas
 @$ amsmath
 @latex
 \begin{equation}
   \begin{split}
-    a &= b + c \\
-      &= d□
+    ${1:a} &= ${2:b} + ${3:c} \\
+      &= ${4:d}$0
   \end{split}
 \end{equation}
 @typst
 #math.equation(
   block: true,
   numbering: "(1)",
-  $ a &= b + c \
-      &= d□ $,
+  $ ${1:a} &= ${2:b} + ${3:c} \
+      &= ${4:d}$0 $,
 )
 @@ System of equations
+@renderer math
+@command cases
+@title-pt Sistema de equações
+@note Use to group simultaneous equations under a brace.
+@? simultaneous equations linear system sistema linear equações simultâneas
 @? system equations brace bracket left curly simultaneous many together linear stack sistema equações chave chaves simultâneas várias juntas linear lineares
 @$ amsmath
 @latex
 \[
   \left\{
   \begin{aligned}
-    x + y &= 1 \\
-    x - y &= 0□
+    ${1:x} + ${2:y} &= ${3:1} \\
+    ${1:x} - ${2:y} &= ${4:0}$0
   \end{aligned}
   \right.
 \]
 @typst
 $ cases(
-  x + y &= 1,
-  x - y &= 0□,
+  ${1:x} + ${2:y} &= ${3:1},
+  ${1:x} - ${2:y} &= ${4:0}$0,
 ) $
 @markdown
 $$
 \left\{
 \begin{aligned}
-  x + y &= 1 \\
-  x - y &= 0□
+  ${1:x} + ${2:y} &= ${3:1} \\
+  ${1:x} - ${2:y} &= ${4:0}$0
 \end{aligned}
 \right.
 $$
 @@ Function defined by cases
+@renderer math
+@command cases
+@title-pt Função definida por casos
+@note Use when a function has different rules for different conditions.
+@? piecewise function conditional função por partes função condicional
 @? cases piecewise function defined parts if otherwise condition brace curly casos função partes definida se senão caso contrário condição chave chaves
 @$ amsmath
 @latex
 \[
-  f(x) =
+  ${1:f}(${2:x}) =
   \begin{cases}
-    x  & \text{if } x \ge 0 \\
-    -x & \text{otherwise}□
+    ${2:x}  & \text{if } ${2:x} \ge ${3:0} \\
+    -${2:x} & \text{otherwise}$0
   \end{cases}
 \]
 @typst
-$ f(x) = cases(
-  x & "if" x >= 0,
-  -x & "otherwise"□,
+$ ${1:f}(${2:x}) = cases(
+  ${2:x} & "if" ${2:x} >= ${3:0},
+  -${2:x} & "otherwise"$0,
 ) $
 @markdown
 $$
-f(x) =
+${1:f}(${2:x}) =
 \begin{cases}
-  x  & \text{if } x \ge 0 \\
-  -x & \text{otherwise}□
+  ${2:x}  & \text{if } ${2:x} \ge ${3:0} \\
+  -${2:x} & \text{otherwise}$0
 \end{cases}
 $$
 @@ Equations side by side
+@renderer math
+@command qquad
+@title-pt Equações lado a lado
+@note Use to place short equations on the same line.
+@? horizontal equations same row equações na mesma linha
 @? equation equations side beside same line row horizontal two many together space equação equações lado mesma linha horizontal duas várias juntas espaço
 @$ amsmath
 @latex
 \[
-  a = b \qquad c = d□
+  ${1:a} = ${2:b} \qquad ${3:c} = ${4:d}$0
 \]
 @typst
-$ a = b wide c = d□ $
+$ ${1:a} = ${2:b} wide ${3:c} = ${4:d}$0 $
 @markdown
 $$
-a = b \qquad c = d□
+${1:a} = ${2:b} \qquad ${3:c} = ${4:d}$0
 $$
 @@ Numbered equation
+@command equation
+@title-pt Equação numerada
+@note Use when an equation needs a number and a reference label.
+@? numbered display equation label equação numerada rótulo
 @? equation number numbered numbering label reference display equação número numerada numerar numeração rótulo referência destacada
+@rank one equation above another
 @latex
 \begin{equation}
-  a = b□
-  \label{eq:name}
+  ${1:a} = ${2:b}$0
+  \label{${3:eq:name}}
 \end{equation}
 @typst
-#math.equation(block: true, numbering: "(1)", $ a = b□ $) <eq:name>
+#math.equation(block: true, numbering: "(1)", $ ${1:a} = ${2:b}$0 $) <${3:eq:name}>
 @@ Equation on its own line
+@renderer math
+@command displaymath
+@title-pt Equação em uma linha própria
+@note Use to display an unnumbered formula on a separate line.
+@? display math standalone formula fórmula destacada matemática em bloco
 @? equation display alone line center centered block unnumbered without number equação sozinha destacada linha centralizada centro bloco sem número
+@rank one equation above another
 @latex
 \[
-  a = b□
+  ${1:a} = ${2:b}$0
 \]
 @typst
-$ a = b□ $
+$ ${1:a} = ${2:b}$0 $
 @markdown
 $$
-a = b□
+${1:a} = ${2:b}$0
 $$
 @@ Text above or below a sign
+@renderer math
+@command overset underset
+@title-pt Texto acima ou abaixo de um sinal
+@note Use to annotate a mathematical sign with a short label.
+@? annotate relation label arrow anotação relação seta legenda
 @? text word above over top below under sign arrow equal overset underset stack symbol another letter texto palavra cima sobre embaixo abaixo sinal seta igual símbolo outro letra
 @$ amsmath
 @math
 @latex
-a \overset{\text{def}}{=} b□
+${2:a} \overset{\text{${1:def}}}{=} ${3:b}$0
 @typst
-a =^"def" b□
+${2:a} =^"${1:def}" ${3:b}$0
 @markdown
-a \overset{\text{def}}{=} b□
+${2:a} \overset{\text{${1:def}}}{=} ${3:b}$0
 @@ Brace below a part of the formula
+@renderer math
+@command underbrace
+@title-pt Chave abaixo de uma parte da fórmula
+@note Use to label a group of terms beneath a formula.
+@? group formula annotation chave inferior agrupar fórmula anotação
 @? brace curly below under underbrace overbrace explain note part comment chave embaixo abaixo sob explicar explicação nota parte comentário
 @$ amsmath
 @math
 @latex
-\underbrace{a + b}_{\text{note}} + c□
+\underbrace{${1:a} + ${2:b}}_{\text{${3:note}}} + ${4:c}$0
 @typst
-underbrace(a + b, "note") + c□
+underbrace(${1:a} + ${2:b}, "${3:note}") + ${4:c}$0
 @markdown
-\underbrace{a + b}_{\text{note}} + c□
+\underbrace{${1:a} + ${2:b}}_{\text{${3:note}}} + ${4:c}$0
 @@ Fraction
+@renderer math
+@command frac
+@title-pt Fração
+@note Use to write a numerator over a denominator.
+@? fraction bar numerator denominator divisão em fração barra numerador denominador
 @? fraction divide division over ratio quotient numerator denominator half fração dividir divisão sobre razão quociente numerador denominador metade
 @math
 @latex
-\frac{a}{b}□
+\frac{${1:a}}{${2:b}}$0
 @typst
-frac(a, b)□
+frac(${1:a}, ${2:b})$0
 @markdown
-\frac{a}{b}□
+\frac{${1:a}}{${2:b}}$0
 @@ Sum with limits
+@renderer math
+@command sum
+@title-pt Soma com limites
+@note Use to add terms over a range of indices.
+@? summation indexed series somatório índice série
 @? sum summation sigma limits from to series add total soma somatório limites de até série total
 @math
 @latex
-\sum_{i=1}^{n} a_i□
+\sum_{${1:i}=1}^{${2:n}} a_i$0
 @typst
-sum_(i=1)^n a_i□
+sum_(${1:i}=1)^${2:n} a_i$0
 @markdown
-\sum_{i=1}^{n} a_i□
+\sum_{${1:i}=1}^{${2:n}} a_i$0
 @@ Integral with limits
+@renderer math
+@command int integral
+@title-pt Integral com limites
+@note Use to integrate a function between two bounds.
+@? definite integral calculus bounds integral definida limites cálculo
 @? integral integrate limits from to area calculus integral integrar limites área cálculo
 @math
 @latex
-\int_{a}^{b} f(x) \, dx□
+\int_{${1:a}}^{${2:b}} ${3:f}(${4:x}) \, dx$0
 @typst
-integral_a^b f(x) dif x□
+integral_${1:a}^${2:b} ${3:f}(${4:x}) dif ${4:x}$0
 @markdown
-\int_{a}^{b} f(x) \, dx□
+\int_{${1:a}}^{${2:b}} ${3:f}(${4:x}) \, dx$0
 @@ Matrix
+@renderer math
+@command pmatrix mat
+@title-pt Matriz
+@note Use to arrange mathematical entries in rows and columns.
+@? matrix parentheses rectangular array matriz parênteses arranjo retangular
 @? matrix array rows columns brackets parentheses vector linear algebra matriz linhas colunas colchetes parênteses vetor álgebra linear
 @$ amsmath
 @math
 @latex
 \begin{pmatrix}
-  a & b \\
-  c & d□
+  ${1:a} & ${2:b} \\
+  ${3:c} & ${4:d}$0
 \end{pmatrix}
 @typst
 mat(
-  a, b;
-  c, d□;
+  ${1:a}, ${2:b};
+  ${3:c}, ${4:d}$0;
 )
 @markdown
 \begin{pmatrix}
-  a & b \\
-  c & d□
+  ${1:a} & ${2:b} \\
+  ${3:c} & ${4:d}$0
 \end{pmatrix}
 @@ Brackets that grow with the formula
+@renderer math
+@command left right
+@title-pt Parênteses que crescem com a fórmula
+@note Use when delimiters should fit a tall expression.
+@? scalable delimiters tall parentheses delimitadores ajustáveis parênteses altos
 @? brackets parentheses big bigger large tall size grow left right fit around fraction parênteses colchetes grandes maiores tamanho crescem ajustar envolta fração
 @math
 @latex
-\left( \frac{a}{b} \right)□
+\left( \frac{${1:a}}{${2:b}} \right)$0
 @typst
-lr((a/b))□
+lr((${1:a}/${2:b}))$0
 @markdown
-\left( \frac{a}{b} \right)□
+\left( \frac{${1:a}}{${2:b}} \right)$0
 @@ Figure with a caption
+@renderer pandoc
+@command figure includegraphics image
+@title-pt Figura com legenda
+@note Use to insert an image with a caption and a reference label.
+@? illustration caption image file ilustração legenda arquivo de imagem
 @? figure picture image photo graphic caption legend insert include float figura imagem foto gráfico legenda inserir incluir
+@? code drawing plot diagram código desenho gráfico diagrama
+@rank figure in code
 @$ graphicx
 @latex
 \begin{figure}[htbp]
   \centering
-  \includegraphics[width=0.8\linewidth]{figure.png}
-  \caption{Caption□}
-  \label{fig:name}
+  \includegraphics[width=0.8\linewidth]{${1:figure.png}}
+  \caption{${2:Caption}$0}
+  \label{${3:fig:name}}
 \end{figure}
 @typst
 #figure(
-  image("figure.png", width: 80%),
-  caption: [Caption□],
-) <fig:name>
+  image("${1:figure.png}", width: 80%),
+  caption: [${2:Caption}$0],
+) <${3:fig:name}>
 @markdown
-![Caption□](figure.png){#fig:name width=80%}
+![${2:Caption}$0](${1:figure.png}){#${3:fig:name} width=80%}
 @@ Two pictures side by side
+@renderer pandoc
+@command subfigure
+@title-pt Duas imagens lado a lado
+@note Use to compare two images within one figure.
+@? two images side by side subfigures duas imagens lado a lado subfiguras
 @? figure figures picture pictures image images photo two side beside together same line row subfigure compare figura figuras imagem imagens foto fotos duas lado juntas mesma linha subfigura comparar
 @$ graphicx
 @$ subcaption
@@ -235,13 +323,13 @@ lr((a/b))□
 \begin{figure}[htbp]
   \centering
   \begin{subfigure}{0.48\linewidth}
-    \includegraphics[width=\linewidth]{left.png}
-    \caption{Left□}
+    \includegraphics[width=\linewidth]{${1:left.png}}
+    \caption{${3:Left}$0}
   \end{subfigure}
   \hfill
   \begin{subfigure}{0.48\linewidth}
-    \includegraphics[width=\linewidth]{right.png}
-    \caption{Right}
+    \includegraphics[width=\linewidth]{${2:right.png}}
+    \caption{${4:Right}}
   \end{subfigure}
   \caption{Both}
   \label{fig:both}
@@ -251,26 +339,31 @@ lr((a/b))□
   grid(
     columns: 2,
     gutter: 1em,
-    figure(image("left.png"), caption: [Left□], numbering: none),
-    figure(image("right.png"), caption: [Right], numbering: none),
+    figure(image("${1:left.png}"), caption: [${3:Left}$0], numbering: none),
+    figure(image("${2:right.png}"), caption: [${4:Right}], numbering: none),
   ),
   caption: [Both],
 ) <fig:both>
 @markdown
-![Left□](left.png){width=48%} ![Right](right.png){width=48%}
+![${3:Left}$0](${1:left.png}){width=48%} ![${4:Right}](${2:right.png}){width=48%}
 @@ Table with a caption
+@renderer pandoc
+@command table tabular
+@title-pt Tabela com legenda
+@note Use to present data in a table with a caption.
+@? tabular data caption rows columns dados tabulares legenda linhas colunas
 @? table grid rows columns data caption legend spreadsheet tabela grade linhas colunas dados legenda planilha
 @$ booktabs
 @latex
 \begin{table}[htbp]
   \centering
-  \caption{Caption□}
-  \label{tab:name}
+  \caption{${1:Caption}$0}
+  \label{${2:tab:name}}
   \begin{tabular}{lr}
     \toprule
-    Name & Value \\
+    ${3:Name} & ${4:Value} \\
     \midrule
-    One  & 1 \\
+    ${5:One}  & 1 \\
     \bottomrule
   \end{tabular}
 \end{table}
@@ -278,135 +371,271 @@ lr((a/b))□
 #figure(
   table(
     columns: 2,
-    table.header([Name], [Value]),
-    [One], [1],
+    table.header([${3:Name}], [${4:Value}]),
+    [${5:One}], [1],
   ),
-  caption: [Caption□],
-) <tab:name>
+  caption: [${1:Caption}$0],
+) <${2:tab:name}>
 @markdown
-| Name | Value |
+| ${3:Name} | ${4:Value} |
 | :--- | ----: |
-| One  |     1 |
+| ${5:One}  |     1 |
 
-: Caption□
+: ${1:Caption}$0
 @@ List with bullets
+@command itemize
+@title-pt Lista com marcadores
+@note Use for items whose order does not matter.
+@? unordered list bullet points lista não ordenada marcadores
 @? list bullet bullets points items unordered dots topics lista marcadores pontos itens tópicos bolinhas
 @latex
 \begin{itemize}
-  \item First□
-  \item Second
+  \item ${1:First}$0
+  \item ${2:Second}
 \end{itemize}
 @typst
-- First□
-- Second
+- ${1:First}$0
+- ${2:Second}
 @markdown
-- First□
-- Second
+- ${1:First}$0
+- ${2:Second}
 @@ Numbered list
+@command enumerate enum
+@title-pt Lista numerada
+@note Use for steps or items that have a specific order.
+@? ordered list numbered steps lista ordenada passos numerados
 @? list number numbers numbered ordered steps enumerate items lista número números numerada ordenada passos enumerar itens
 @latex
 \begin{enumerate}
-  \item First□
-  \item Second
+  \item ${1:First}$0
+  \item ${2:Second}
 \end{enumerate}
 @typst
-+ First□
-+ Second
++ ${1:First}$0
++ ${2:Second}
 @markdown
-1. First□
-2. Second
+1. ${1:First}$0
+2. ${2:Second}
 @@ List of terms and definitions
+@renderer pandoc
+@command description terms
+@title-pt Lista de termos e definições
+@note Use to pair each term with its definition.
+@? definition list glossary dictionary lista de definições glossário dicionário
 @? list term terms definition definitions description glossary meaning dictionary lista termo termos definição definições descrição glossário significado
 @latex
 \begin{description}
-  \item[Term] Definition□
+  \item[${1:Term}] ${2:Definition}$0
 \end{description}
 @typst
-/ Term: Definition□
+/ ${1:Term}: ${2:Definition}$0
 @markdown
-Term
-:   Definition□
+${1:Term}
+:   ${2:Definition}$0
 @@ Footnote
+@renderer pandoc
+@command footnote
+@title-pt Nota de rodapé
+@note Use for a short note at the bottom of the page.
+@? footnote annotation page bottom nota explicativa rodapé página
 @? footnote note foot bottom page comment nota rodapé pé página comentário
 @latex
-\footnote{Note□}
+\footnote{${1:Note}$0}
 @typst
-#footnote[Note□]
+#footnote[${1:Note}$0]
 @markdown
-^[Note□]
+^[${1:Note}$0]
 @@ Quotation in a block
+@command quote quotation
+@title-pt Citação em bloco
+@note Use for a long quotation set apart from the paragraph.
+@? block quotation excerpt direct speech citação direta trecho recuado
 @? quote quotation citation block passage excerpt said indented citação bloco trecho longa recuada aspas disse
 @latex
 \begin{quote}
-  Text□
+  ${1:Text}$0
 \end{quote}
 @typst
 #quote(block: true)[
-  Text□
+  ${1:Text}$0
 ]
 @markdown
-> Text□
+> ${1:Text}$0
 @@ Cite a reference
+@renderer pandoc
+@command cite
+@title-pt Citar uma referência
+@note Use to cite a work from the bibliography.
+@? bibliographic citation source key citação bibliográfica fonte chave
 @? cite citation reference bibliography source article book author citar citação referência bibliografia fonte artigo livro autor
 @latex
-\cite{key□}
+\cite{${1:key}$0}
 @typst
-#cite(<key□>)
+#cite(<${1:key}$0>)
 @markdown
-[@key□]
+[@${1:key}$0]
 @@ Refer to a figure, table or equation
+@command ref
+@title-pt Referir uma figura, tabela ou equação
+@note Use to refer to a labeled figure, table or equation.
+@? cross reference label numbered item referência cruzada rótulo item numerado
 @? refer reference cross mention number figure table equation section label link ref referir referência cruzada mencionar número figura tabela equação seção rótulo
 @latex
-\ref{fig:name□}
+\ref{${1:fig:name}$0}
 @typst
-#ref(<fig:name□>)
+#ref(<${1:fig:name}$0>)
 @@ Link to a page
+@command href link
+@title-pt Link para uma página
+@note Use to make text link to a web address.
+@? hyperlink url clickable address hiperlink endereço clicável
 @? link url address site web page internet hyperlink click endereço site página internet clicar
 @$ hyperref
 @latex
-\href{https://example.org}{text□}
+\href{${1:https://example.org}}{${2:text}$0}
 @typst
-#link("https://example.org")[text□]
+#link("${1:https://example.org}")[${2:text}$0]
 @markdown
-[text□](https://example.org)
+[${2:text}$0](${1:https://example.org})
 @@ Code in a block
+@command verbatim raw
+@title-pt Código em um bloco
+@note Use to show source code while preserving its spacing.
+@? source code listing syntax snippet código fonte listagem trecho
 @? code program listing source monospace verbatim block script código programa fonte bloco monoespaçado
 @latex
 \begin{verbatim}
-print("Hello")□
+print("${1:Hello}")$0
 \end{verbatim}
 @typst
 ```python
-print("Hello")□
+print("${1:Hello}")$0
 ```
 @markdown
 ```python
-print("Hello")□
+print("${1:Hello}")$0
 ```
 @@ Text in columns
+@command multicols columns
+@title-pt Texto em colunas
+@note Use to flow text across two columns.
+@? multiple columns newspaper layout várias colunas disposição jornal
 @? columns column two text side beside newspaper split colunas coluna duas texto lado jornal dividir
 @$ multicol
 @latex
 \begin{multicols}{2}
-  Text□
+  ${1:Text}$0
 \end{multicols}
 @typst
 #columns(2)[
-  Text□
+  ${1:Text}$0
 ]
 @@ Centered text
+@command center align
+@title-pt Texto centralizado
+@note Use to center a short passage of text.
+@? center alignment middle text alinhamento central texto centralizado
 @? center centered middle align text centralizar centralizado centro meio alinhar texto
 @latex
 \begin{center}
-  Text□
+  ${1:Text}$0
 \end{center}
 @typst
 #align(center)[
-  Text□
+  ${1:Text}$0
 ]
 @@ New page
+@command newpage pagebreak
+@title-pt Nova página
+@note Use to start the following text on a new page.
+@? page break start next page quebra de página próxima página
 @? page break new next jump start página quebra nova próxima pular
 @latex
 \newpage
 @typst
 #pagebreak()
+@@ Drawing with TikZ
+@command tikz tikzpicture
+@title-pt Desenho com TikZ
+@note Use to draw geometric shapes with TikZ.
+@? vector drawing shapes lines desenho vetorial formas linhas
+@? figure code drawing diagram tikz figura código desenho diagrama
+@rank figure in code
+@partial
+@$ tikz
+@latex
+\begin{tikzpicture}
+  \draw (${1:0,0}) -- (${2:2,1}) -- (${3:2,0}) -- cycle;
+\end{tikzpicture}$0
+@@ Function plot with pgfplots
+@command pgfplots addplot axis
+@title-pt Gráfico de função com pgfplots
+@note Use to plot a mathematical function on labeled axes.
+@? function graph plot axes gráfico de função eixos traçado
+@? figure code drawing plot graph function pgfplots chart figura código desenho gráfico função
+@rank figure in code
+@partial
+@$ pgfplots
+@latex
+\begin{tikzpicture}
+  \begin{axis}[xlabel={$${2:x}$}, ylabel={$${3:y}$}]
+    \addplot {${1:x^2}};
+  \end{axis}
+\end{tikzpicture}$0
+@@ Commutative diagram with tikz-cd
+@command tikzcd tikz-cd
+@title-pt Diagrama comutativo com tikz-cd
+@note Use to show maps between objects in a commutative diagram.
+@? commutative arrows objects diagrama comutativo setas objetos
+@? figure code drawing diagram arrows tikz cd figura código desenho diagrama setas comutativo
+@rank figure in code
+@partial
+@$ tikz-cd
+@latex
+\begin{tikzcd}
+  ${1:A} \arrow[r, "${5:f}"] \arrow[d, "${6:g}"'] & ${2:B} \arrow[d, "${7:h}"] \\
+  ${3:C} \arrow[r, "${8:k}"'] & ${4:D}
+\end{tikzcd}$0
+@@ Electrical circuit with circuitikz
+@command circuitikz
+@title-pt Circuito elétrico com circuitikz
+@note Use to draw a circuit with electrical components.
+@? electrical circuit resistor battery circuito elétrico resistor bateria
+@? figure code drawing circuit electrical resistor circuitikz figura código desenho circuito elétrico resistor
+@rank figure in code
+@partial
+@$ circuitikz
+@latex
+\begin{circuitikz}
+  \draw (${1:0,0}) to[battery1] (${2:0,2})
+    to[${5:R}, l=$${5:R}$] (${3:3,2}) -- (${4:3,0}) -- (${1:0,0});
+\end{circuitikz}$0
+@@ Drawing with CeTZ
+@command cetz canvas
+@title-pt Desenho com CeTZ
+@note Use to draw shapes and lines in a Typst canvas.
+@? vector drawing shapes lines desenho vetorial formas linhas
+@? figure code drawing diagram cetz figura código desenho diagrama
+@rank figure in code
+@partial
+@import @preview/cetz:0.3.1
+@typst
+#cetz.canvas({
+  import cetz.draw: *
+  line((${1:0, 0}), (${2:2, 1}), (${3:2, 0}), (${1:0, 0}))
+})$0
+@@ Diagram with Fletcher
+@command fletcher diagram
+@title-pt Diagrama com Fletcher
+@note Use to connect labeled nodes with arrows in Typst.
+@? arrow diagram nodes edges flowchart diagrama setas nós arestas fluxograma
+@? figure code drawing diagram arrows fletcher figura código desenho diagrama setas
+@rank figure in code
+@partial
+@import @preview/fletcher:0.5.1
+@typst
+#fletcher.diagram(
+  fletcher.node((0, 0), [${1:A}]),
+  fletcher.edge((0, 0), (1, 0), "->"),
+  fletcher.node((1, 0), [${2:B}]),
+)$0

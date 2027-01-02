@@ -824,7 +824,12 @@ impl Texterm {
             i.events
                 .iter()
                 .find_map(|event| match self.bindings.shortcut(event, false) {
-                    Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
+                    Some(
+                        target @ (Action::SnippetRef
+                        | Action::KeyRef
+                        | Action::PdfRef
+                        | Action::Tool(crate::editor::keymap::Tool::Helper)),
+                    ) => Some(target),
                     // The key of the shortcut sheets closes any of them that is open.
                     Some(Action::Cheatsheets) => Some(action),
                     _ => (self.bindings.pdf_shortcut(
@@ -840,6 +845,11 @@ impl Texterm {
             self.info = (next != action).then_some(next);
             if next != action {
                 self.cheatsheet = next;
+                if next == Action::Tool(crate::editor::keymap::Tool::Helper) {
+                    ui::tools::helper::focus(ctx);
+                } else {
+                    ui::help_modals::focus_search(ctx);
+                }
             }
             self.focus_editor = self.info.is_none() && !self.restore_pdf_focus;
             if self.info.is_none() {
@@ -946,7 +956,13 @@ impl Texterm {
             // A window that closes gives the focus back in the next frame.
             return true;
         }
-        if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
+        if let Some(
+            action @ (Action::SnippetRef
+            | Action::KeyRef
+            | Action::PdfRef
+            | Action::Tool(crate::editor::keymap::Tool::Helper)),
+        ) = self.info
+        {
             self.cheatsheet_keys(action, ctx);
             return true;
         }

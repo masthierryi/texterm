@@ -25,6 +25,8 @@ type Reading = (Names, Vec<bibtex::Entry>, Survey, Brief);
 
 pub(super) struct Tools {
     pub panel: Option<Box<dyn Panel>>,
+    pub helper: ui::tools::helper::Helper,
+    pub last_format: Option<Format>,
     pub math: MathCache,
     pub names: Names,
     pub references: Vec<bibtex::Entry>,
@@ -46,6 +48,8 @@ impl Default for Tools {
     fn default() -> Self {
         Self {
             panel: None,
+            helper: ui::tools::helper::Helper::new(Format::Latex),
+            last_format: None,
             math: Default::default(),
             names: Default::default(),
             references: vec![],
@@ -72,6 +76,19 @@ impl Tools {
 const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 impl Texterm {
+    /// The format for the helper, including when a plain file is open.
+    pub(super) fn helper_format(&self) -> Format {
+        match self.active().format() {
+            Format::Plain => self
+                .tools
+                .last_format
+                .unwrap_or_else(|| match Format::untitled() {
+                    Format::Plain => Format::Latex,
+                    format => format,
+                }),
+            format => format,
+        }
+    }
     /// Reads the names of the project for completion, unless they are fresh.
     pub(super) fn read_names(&mut self, ctx: &Context) {
         if self.tools.read_at.is_none_or(|at| at.elapsed() >= FRESH) {
@@ -194,6 +211,14 @@ impl Texterm {
     }
 
     pub(super) fn open_tool(&mut self, tool: Tool, ctx: &Context) {
+        if tool == Tool::Helper {
+            self.restore_pdf_focus = self.show_pdf && PdfView::focused(ctx);
+            self.cheatsheet = Action::Tool(Tool::Helper);
+            self.info = Some(self.cheatsheet);
+            ui::tools::helper::focus(ctx);
+            ctx.request_repaint();
+            return;
+        }
         self.completion = None;
         let buffer = &mut self.buffers[self.active];
         let format = match buffer.kind {
@@ -279,18 +304,22 @@ impl Texterm {
         }
     }
 
-    /// Puts the code over the selection, with the packages it needs.
+    /// Puts the code over the selection, with dependency instructions above it.
     pub(super) fn insert(&mut self, insertion: Insertion) {
         let buffer = &mut self.buffers[self.active];
+        let notes = insertion.dependency_notes(buffer.format());
         let mut range = buffer.selected();
         let is_math =
             crate::editor::syntax::place(buffer, range.start) == crate::editor::syntax::Place::Math;
-        let mut text = insertion.text;
+        let is_template = insertion.template.is_some();
+        let mut text = insertion.template.unwrap_or(insertion.text);
         let mut cursor = insertion.cursor;
         if insertion.is_math && !is_math {
             text = format!("${}$", text.trim_end());
-            cursor = cursor.or(Some(text.chars().count()));
+            cursor = Some(cursor.map_or_else(|| text.chars().count(), |at| at + 1));
         }
+        cursor = cursor.map(|at| notes.chars().count() + at);
+        text = notes + &text;
         let line = buffer.rope().char_to_line(range.start);
         let start = buffer.rope().line_to_char(line);
         let before = buffer.rope().slice(start..range.start).to_string();
@@ -299,26 +328,43 @@ impl Texterm {
                 .chars()
                 .take_while(|c| matches!(c, ' ' | '\t'))
                 .collect();
-            text = text.replace('\n', &format!("{}{indent}", buffer.newline()));
+            let newline = buffer.newline();
+            if let Some(at) = &mut cursor {
+                let lines = text.chars().take(*at).filter(|c| *c == '\n').count();
+                *at += lines * (newline.chars().count() + indent.chars().count() - 1);
+            }
+            text = text.replace('\n', &format!("{newline}{indent}"));
             // A block has lines of its own. A matrix that changes stays in its formula.
             let is_replaced = insertion.is_math && is_math && !range.is_empty();
             if !before.trim().is_empty() && !is_replaced {
-                text = format!("{}{indent}{text}", buffer.newline());
+                if let Some(at) = &mut cursor {
+                    *at += newline.chars().count() + indent.chars().count();
+                }
+                text = format!("{newline}{indent}{text}");
             }
         }
-        let end = cursor.unwrap_or_else(|| text.chars().count());
         range.end = range.end.max(range.start);
         let rest = buffer.rope().slice(range.end..).chars();
         let has_rest = rest.take_while(|c| *c != '\n').any(|c| !c.is_whitespace());
         if has_rest && !is_math && text.contains('\n') && !text.ends_with('\n') {
             text += buffer.newline();
         }
-        buffer.replace(range.clone(), &text);
-        buffer.move_to(range.start + end, false);
-        self.reveal_cursor = true;
-        for package in insertion.packages {
-            self.require_package(package);
+        self.tabstops = None;
+        if is_template {
+            let expanded = crate::snippets::parser::render_template(&text, range.start);
+            buffer.replace(range.clone(), &expanded.text);
+            if !expanded.fields.is_empty() {
+                let stops = crate::snippets::engine::Tabstops::new(buffer, expanded.fields);
+                if !stops.finished() {
+                    self.tabstops = Some(stops);
+                }
+            }
+        } else {
+            let end = cursor.unwrap_or_else(|| text.chars().count());
+            buffer.replace(range.clone(), &text);
+            buffer.move_to(range.start + end, false);
         }
+        self.reveal_cursor = true;
     }
 
     /// Adds a `\\usepackage` to the document that has the preamble.
@@ -346,6 +392,7 @@ impl Texterm {
             return;
         }
         let Some(at) = package_position(&text) else {
+            self.notices = Some(message(tr("Add {line} to the preamble."), "line", &line));
             return;
         };
         let at = buffer.rope().byte_to_char(at);
@@ -358,6 +405,11 @@ impl Texterm {
             };
         buffer.replace(at..at, &line);
         buffer.move_to(cursor, false);
+        if index == self.active
+            && let Some(stops) = &mut self.tabstops
+        {
+            stops.inserted(at, line.chars().count());
+        }
     }
 
     /// Writes a reference in the bibliography of the project and cites it here.

@@ -706,38 +706,57 @@ impl Texterm {
     }
 
     fn cheatsheet_dialog(&mut self, action: Action, ctx: &Context) {
-        let id = Id::new("cheatsheets");
+        use crate::editor::keymap::Tool;
+        let helper = Action::Tool(Tool::Helper);
         let mut switch = None;
-        let mut is_helper = false;
-        let modal = ui::help_modals::modal(id)
+        let mut insertion = None;
+        let format = self.active().format();
+        let helper_format = self.helper_format();
+        let side = (ctx.viewport_rect().width() - 70.)
+            .clamp(230., 760.)
+            .min((ctx.viewport_rect().height() - 70.).max(230.));
+        let modal = ui::help_modals::modal(Id::new("cheatsheets"))
             .frame(
                 ui::styles::active(&self.config)
                     .modal_frame(&ctx.global_style(), crate::theme::palette(&self.config)),
             )
             .show(ctx, |ui| {
-                ui.set_width((ctx.viewport_rect().width() - 70.).clamp(230., 760.));
-                {
-                    let palette = crate::theme::palette(&self.config);
-                    ui::dialogs::modal_head(ui, &self.config, &self.strings.cheatsheets, |_| ());
-                    ui::widgets::tab_bar(ui, palette, |ui| {
+                ui.set_width(side);
+                ui.set_height(side);
+                let top = ui.cursor().top();
+                let palette = crate::theme::palette(&self.config);
+                ui::dialogs::modal_head(ui, &self.config, &self.strings.cheatsheets, |_| ());
+                ui::widgets::tab_bar(ui, palette, |ui| {
+                    ui.horizontal_wrapped(|ui| {
                         for (tab, label) in [
-                            (Action::SnippetRef, &self.strings.snippets_tab),
-                            (Action::KeyRef, &self.strings.keybindings_tab),
-                            (Action::PdfRef, &self.strings.interface_pdf_tab),
+                            (Action::SnippetRef, self.strings.snippets_tab.as_str()),
+                            (Action::KeyRef, self.strings.keybindings_tab.as_str()),
+                            (Action::PdfRef, self.strings.interface_pdf_tab.as_str()),
+                            (helper, crate::i18n::tr("Writing helper")),
                         ] {
                             if ui::widgets::tab(ui, palette, label, action == tab).clicked() {
                                 switch = Some(tab);
                             }
                         }
-                        let label = crate::i18n::tr("Writing helper");
-                        is_helper = ui::widgets::tab(ui, palette, label, false).clicked();
                     });
-                    ui.add_space(4.);
-                    ui::help_modals::search(ui);
-                    ui.add_space(4.);
+                });
+                ui.add_space(4.);
+                if action == helper {
+                    let height = (side - (ui.cursor().top() - top)).max(0.);
+                    insertion = self.tools.helper.contents(
+                        ui,
+                        &self.config,
+                        &self.strings,
+                        helper_format,
+                        height,
+                    );
+                    return;
                 }
+                ui::help_modals::search(ui);
+                ui.add_space(4.);
+                let height = (side - (ui.cursor().top() - top)).max(0.);
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.viewport_rect().height() - 180.).clamp(100., 620.))
+                    .max_height(height)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         // A search looks at all the sheets, whichever is open.
@@ -753,29 +772,35 @@ impl Texterm {
                             );
                         }
                         if is_shown(Action::PdfRef) {
-                            let (s, keys) = (&self.strings, &self.bindings);
-                            ui::pdf_cheatsheet_modal::show(ui, s, keys, false);
-                        }
-                        if is_shown(Action::SnippetRef) {
-                            ui::snippets_modal::show(
+                            ui::pdf_cheatsheet_modal::show(
                                 ui,
                                 &self.strings,
-                                &self.snippets,
-                                self.active().format(),
+                                &self.bindings,
+                                false,
                             );
+                        }
+                        if is_shown(Action::SnippetRef) {
+                            ui::snippets_modal::show(ui, &self.strings, &self.snippets, format);
                         }
                         if is_search && ui.cursor().top() - top < self.config.ui_font_size * 2. {
                             ui.weak(crate::i18n::tr("Nothing found"));
                         }
                     });
             });
-        if is_helper {
+        if let Some(insertion) = insertion {
             self.info = None;
+            self.focus_editor = true;
             ui::help_modals::forget_search(ctx);
-            self.open_tool(crate::editor::keymap::Tool::Helper, ctx);
+            self.insert(insertion);
         } else if let Some(tab) = switch {
             self.info = Some(tab);
             self.cheatsheet = tab;
+            if tab == helper {
+                ui::tools::helper::focus(ctx);
+            } else {
+                ui::help_modals::focus_search(ctx);
+            }
+            ctx.request_repaint();
         } else if modal.should_close() {
             self.info = None;
             ui::help_modals::forget_search(ctx);

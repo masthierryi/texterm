@@ -105,6 +105,21 @@ pub struct Tabstops {
     frames: Vec<Frame>,
 }
 impl Tabstops {
+    /// Moves fields when a dependency is inserted before or inside the snippet.
+    pub fn inserted(&mut self, at: usize, count: usize) {
+        for frame in &mut self.frames {
+            for (_, range) in &mut frame.fields {
+                if at <= range.start {
+                    range.start += count;
+                    range.end += count;
+                } else if at < range.end {
+                    range.end += count;
+                }
+            }
+            frame.length += count;
+        }
+    }
+
     pub fn mirrors_active(&self, range: Range<usize>) -> bool {
         let frame = self.frames.last().unwrap();
         let index = frame.order[frame.current];
@@ -167,7 +182,8 @@ impl Tabstops {
             .collect();
         Self::new(b, fields)
     }
-    fn new(b: &mut DocumentBuffer, mut fields: Vec<(u32, Range<usize>)>) -> Self {
+    /// Starts a session from the absolute character ranges of an expanded template.
+    pub fn new(b: &mut DocumentBuffer, mut fields: Vec<(u32, Range<usize>)>) -> Self {
         if !fields.iter().any(|(n, _)| *n == 0) {
             fields.push((0, b.cursor..b.cursor));
         }

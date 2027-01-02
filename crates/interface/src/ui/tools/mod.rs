@@ -5,7 +5,7 @@
 //! `Answer`, and the program is who inserts. In: `Desk`. Out: `Answer`.
 mod equation;
 mod grid;
-mod helper;
+pub mod helper;
 mod references;
 pub mod reopen;
 mod symbols;
@@ -26,8 +26,42 @@ pub struct Insertion {
     pub cursor: Option<usize>,
     /// Added to the preamble when it is missing.
     pub packages: Vec<&'static str>,
+    /// Typst packages to import once in the document.
+    pub imports: Vec<&'static str>,
     /// It goes between `$` outside mathematics.
     pub is_math: bool,
+    /// Optional template using the snippet engine's field syntax.
+    pub template: Option<String>,
+    /// The format selected in Writing Helper, which may differ from the open file.
+    pub format: Option<Format>,
+    /// Markdown renderer required by this example, if any.
+    pub renderer: &'static str,
+}
+
+impl Insertion {
+    /// Instructions to place above the snippet when it is copied or inserted.
+    pub fn dependency_notes(&self, format: Format) -> String {
+        let mut notes = String::new();
+        match self.format.unwrap_or(format) {
+            Format::Latex | Format::Plain => {
+                for package in &self.packages {
+                    notes += &format!("% \\usepackage{{{package}}} % add this to the preamble\n");
+                }
+            }
+            Format::Typst => {
+                for package in &self.imports {
+                    notes +=
+                        &format!("// #import \"{package}\" // add this to the document preamble\n");
+                }
+            }
+            Format::Markdown => match self.renderer {
+                "math" => notes += "<!-- Requires Markdown math support. -->\n",
+                "pandoc" => notes += "<!-- Requires Pandoc Markdown extensions. -->\n",
+                _ => {}
+            },
+        }
+        notes
+    }
 }
 
 pub enum Answer {

@@ -55,9 +55,14 @@ enum Part {
     Field(u32, String),
 }
 
-pub(super) struct Expansion {
+pub struct Expansion {
     pub text: String,
     pub fields: Vec<(u32, Range<usize>)>,
+}
+
+/// Expands a template using the same fields and mirrors as typed snippets.
+pub fn render_template(body: &str, start: usize) -> Expansion {
+    render_parts(&template(body), None, "", "\n", start)
 }
 
 // The factory values usually have commands with groups. A brace with a backslash is a
@@ -308,31 +313,39 @@ impl Definition {
         join: &str,
         start: usize,
     ) -> Expansion {
-        let mut text = String::new();
-        let mut fields = vec![];
-        let mut pos = start;
-        for part in &self.parts {
-            let from = pos;
-            let old = text.len();
-            match part {
-                Part::Literal(s) => text.push_str(&s.replace('\n', join)),
-                Part::Visual => text.push_str(visual),
-                Part::Capture(n) => {
-                    if let Some(m) = groups.and_then(|c| c.get(*n)) {
-                        text.push_str(m.as_str());
-                    }
-                }
-                Part::Field(_, s) => {
-                    text.push_str(&s.replace('\n', join).replace("${VISUAL}", visual))
-                }
-            }
-            pos += text[old..].chars().count();
-            if let Part::Field(n, _) = part {
-                fields.push((*n, from..pos));
-            }
-        }
-        Expansion { text, fields }
+        render_parts(&self.parts, groups, visual, join, start)
     }
+}
+
+fn render_parts(
+    parts: &[Part],
+    groups: Option<&Captures<'_>>,
+    visual: &str,
+    join: &str,
+    start: usize,
+) -> Expansion {
+    let mut text = String::new();
+    let mut fields = vec![];
+    let mut pos = start;
+    for part in parts {
+        let from = pos;
+        let old = text.len();
+        match part {
+            Part::Literal(s) => text.push_str(&s.replace('\n', join)),
+            Part::Visual => text.push_str(visual),
+            Part::Capture(n) => {
+                if let Some(m) = groups.and_then(|c| c.get(*n)) {
+                    text.push_str(m.as_str());
+                }
+            }
+            Part::Field(_, s) => text.push_str(&s.replace('\n', join).replace("${VISUAL}", visual)),
+        }
+        pos += text[old..].chars().count();
+        if let Part::Field(n, _) = part {
+            fields.push((*n, from..pos));
+        }
+    }
+    Expansion { text, fields }
 }
 
 #[test]

@@ -119,7 +119,7 @@ fn miniature(ui: &mut Ui, c: &Config) {
         let rect = rect.shrink(1.5);
         ui.painter().rect(
             rect,
-            3.,
+            0.,
             fill,
             (1., palette.border),
             egui::StrokeKind::Inside,

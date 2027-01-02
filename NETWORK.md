@@ -17,6 +17,7 @@ Three things keep this true:
 
 | Module | When | Where to | What is sent |
 | --- | --- | --- | --- |
+| Writing Helper | On **CTAN** or **Typst docs** | `ctan.org` or `typst.app` opens in the browser | The package name in the page address when applicable |
 | Reference search | On a search in **Insert > References** | `api.crossref.org`, `export.arxiv.org`, `doi.org` | The words of the search, the name and version of texterm |
 | Reference search, Zotero | On a search or a sync | `127.0.0.1:23119`; with a key, `api.zotero.org` | The search, your user number and your key |
 | Reference search, Mendeley | On connecting an account, a search or a copy | `api.mendeley.com`, with an application you register at `dev.mendeley.com`; its consent page opens in the browser | The ID and the secret of your application, and the permission you gave. The library comes whole and the search happens here |

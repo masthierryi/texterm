@@ -5135,8 +5135,11 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
     };
     app.insert(symbol("\\leqslant ", "amssymb"));
     let written = app.active().rope().to_string();
-    assert!(written.starts_with("\\documentclass{article}\r\n\\usepackage{amssymb}\r\n"));
-    assert!(written.contains("Ação $\\leqslant$\r\n"));
+    assert!(written.starts_with("\\documentclass{article}\r\n\\begin{document}"));
+    assert!(
+        written.contains("% \\usepackage{amssymb} % add this to the preamble\r\n$\\leqslant$"),
+        "{written}"
+    );
     assert_eq!(app.active().cursor, place(&app, "$\\leqslant$"));
     let end = place(&app, "\\end{tabular}\r\n");
     app.buffers[0].move_to(end, false);
@@ -5156,7 +5159,7 @@ fn tools_insert_with_packages_and_cite_in_the_project() {
             .to_string()
             .matches("usepackage")
             .count(),
-        1
+        2
     );
     let entry = || bibtex_entry("souza2024", "10.1/a");
     app.cite(entry());

@@ -102,6 +102,22 @@ pub struct Style<'a> {
     pub files: &'a [PathBuf],
 }
 impl Preview {
+    /// Reads all blocks of a fixed example for a read-only preview.
+    pub fn examples(&mut self, text: &str) -> Vec<Card> {
+        self.parser.is_reading = true;
+        self.parser
+            .parse(&ropey::Rope::from_str(text))
+            .iter()
+            .map(|b| Card {
+                start: b.start_line,
+                end: b.end_line,
+                height: 0.,
+                kind: b.kind.clone(),
+                meta: b.meta.clone(),
+                drawing: None,
+            })
+            .collect()
+    }
     /// Only to read: no line shows its code for being under the cursor, and a paragraph
     /// is a single text.
     pub fn only_read(&mut self) {

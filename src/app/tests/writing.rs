@@ -179,7 +179,7 @@ fn the_document_is_told_to_the_ai_only_when_allowed() {
     }
 }
 
-/// What one wants to write goes to the document in its own language, with its package.
+/// The helper inserts the selected language and its dependency instructions.
 #[test]
 fn the_writing_helper_inserts_what_was_asked() {
     for (file, text, query, expected) in [
@@ -187,10 +187,10 @@ fn the_writing_helper_inserts_what_was_asked() {
             "a.tex",
             "\\documentclass{article}\r\n\\begin{document}\r\nAção 🙂\r\n\\end{document}\r\n",
             "uma equação em cima da outra",
-            "Ação 🙂\r\n\\begin{align}\r\n  a &= b + c \\\\\r\n    &= d\r\n\\end{align}\r\n\\end{document}",
+            "\\begin{align}\r\n  a &= b + c \\\\\r\n    &= d\r\n\\end{align}\r\n\\end{document}",
         ),
         ("a.typ", "Ação 🙂 ", "fraction", "Ação 🙂 $frac(a, b)$"),
-        ("a.md", "Ação 🙂", "footnote", "Ação 🙂^[Note]"),
+        ("a.md", "Ação 🙂", "footnote", "^[Note]"),
     ] {
         let folder = tempfile::tempdir().unwrap();
         let path = folder.path().join(file);
@@ -217,4 +217,288 @@ fn the_writing_helper_inserts_what_was_asked() {
         assert_eq!(now.contains("\\usepackage{amsmath}"), file == "a.tex");
         assert!(app.tools.panel.is_none());
     }
+}
+
+#[test]
+fn helper_selects_with_the_arrow_keys() {
+    let (ctx, mut app) = bare_app(Config::default());
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.tex");
+    fs::write(
+        &path,
+        "\\documentclass{article}\n\\begin{document}\n\\end{document}\n",
+    )
+    .unwrap();
+    assert!(app.open_project_file(path));
+    app.action(Action::Tool(Tool::Helper), &ctx);
+    let size = vec2(1100., 760.);
+    draw(&ctx, &mut app, size, vec![]);
+    draw(
+        &ctx,
+        &mut app,
+        size,
+        vec![Event::Text("figure in code".into())],
+    );
+    let key = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    draw(&ctx, &mut app, size, vec![key(egui::Key::ArrowDown)]);
+    draw(&ctx, &mut app, size, vec![key(egui::Key::Enter)]);
+    let text = app.active().rope().to_string();
+    assert!(text.contains("\\begin{tikzpicture}"), "{text}");
+    assert!(
+        text.contains("% \\usepackage{tikz} % add this to the preamble\n\\begin{tikzpicture}"),
+        "{text}"
+    );
+}
+
+#[test]
+fn typst_dependencies_are_included_without_editing_existing_imports() {
+    let (_, mut app) = bare_app(Config::default());
+    let source = "#import \"@preview/cetz:0.3.0\" as drawing\nç ã é 🙂\n";
+    app.buffers[0] = DocumentBuffer::new(Some("a.typ".into()), BufferKind::Document, source);
+    app.buffers[0].move_to(source.chars().count(), false);
+    app.insert(crate::ui::tools::Insertion {
+        text: "#cetz.canvas({})".into(),
+        imports: vec!["@preview/cetz:0.3.1"],
+        ..Default::default()
+    });
+    let text = app.active().rope().to_string();
+    assert!(text.starts_with(source), "{text}");
+    assert!(
+        text.contains(
+            "// #import \"@preview/cetz:0.3.1\" // add this to the document preamble\n#cetz.canvas({})"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
+fn helper_fields_follow_dependency_notes_and_mirror_edits() {
+    let (_, mut app) = bare_app(Config::default());
+    let source = "\\documentclass{article}\n\\begin{document}\nç ã é 🙂\n";
+    app.buffers[0] = DocumentBuffer::new(Some("a.tex".into()), BufferKind::Document, source);
+    app.buffers[0].move_to(source.chars().count(), false);
+    app.insert(crate::ui::tools::Insertion {
+        template: Some("${1:x} + ${2:y} = $1$0".into()),
+        packages: vec!["amsmath"],
+        ..Default::default()
+    });
+    let selected = app.active().selected();
+    assert_eq!(app.active().rope().slice(selected.clone()).to_string(), "x");
+    app.buffers[0].replace(selected, "ação🙂");
+    assert!(app.snippet_tab());
+    let selected = app.active().selected();
+    assert_eq!(app.active().rope().slice(selected).to_string(), "y");
+    let text = app.active().rope().to_string();
+    assert!(text.starts_with(source), "{text}");
+    assert!(text.contains("% \\usepackage{amsmath} % add this to the preamble\n"));
+    assert_eq!(text.matches("ação🙂").count(), 2, "{text}");
+}
+
+#[test]
+fn dependency_notes_do_not_require_a_document_preamble() {
+    let (_, mut app) = bare_app(Config::default());
+    app.buffers[0] = DocumentBuffer::new(Some("a.tex".into()), BufferKind::Document, "text\n");
+    app.buffers[0].move_to(5, false);
+    app.insert(crate::ui::tools::Insertion {
+        text: "example".into(),
+        packages: vec!["amsmath", "graphicx"],
+        ..Default::default()
+    });
+    let text = app.active().rope().to_string();
+    assert_eq!(
+        text,
+        "text\n% \\usepackage{amsmath} % add this to the preamble\n% \\usepackage{graphicx} % add this to the preamble\nexample"
+    );
+    assert!(app.notices.is_none());
+}
+
+#[test]
+fn explicit_package_action_still_preserves_grouped_packages() {
+    let (_, mut app) = bare_app(Config::default());
+    let source =
+        "\\documentclass{article}\n\\usepackage[demo]{graphicx, booktabs}\n\\begin{document}\n";
+    app.buffers[0] = DocumentBuffer::new(Some("a.tex".into()), BufferKind::Document, source);
+    app.require_package("booktabs");
+    assert_eq!(app.active().rope().to_string(), source);
+}
+
+#[test]
+fn cheatsheets_keep_their_size_when_searching() {
+    for size in [vec2(1100., 760.), vec2(700., 480.)] {
+        let (ctx, mut app) = bare_app(Config::default());
+        app.action(Action::Tool(Tool::Helper), &ctx);
+        for _ in 0..3 {
+            draw(&ctx, &mut app, size, vec![]);
+        }
+        let rect = || ctx.memory(|m| m.area_rect(egui::Id::new("cheatsheets")).unwrap());
+        let before = rect();
+        let labels = draw(
+            &ctx,
+            &mut app,
+            size,
+            vec![Event::Text("no matching intent xyz".into())],
+        );
+        for label in [
+            app.strings.snippets_tab.as_str(),
+            app.strings.keybindings_tab.as_str(),
+            app.strings.interface_pdf_tab.as_str(),
+            crate::i18n::tr("Writing helper"),
+        ] {
+            assert!(labels.contains(label), "{label}: {labels}");
+        }
+        for _ in 0..3 {
+            draw(&ctx, &mut app, size, vec![]);
+        }
+        let after = rect();
+        assert!(
+            (before.size() - after.size()).length() < 2.,
+            "{before:?} {after:?}"
+        );
+        assert!((after.width() - after.height()).abs() < 30., "{after:?}");
+        app.action(Action::KeyRef, &ctx);
+        for _ in 0..3 {
+            draw(&ctx, &mut app, size, vec![]);
+        }
+        let other = rect();
+        assert!(
+            (before.size() - other.size()).length() < 2.,
+            "{before:?} {other:?}"
+        );
+    }
+}
+
+fn label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
+    fn positions(shape: &egui::Shape, label: &str, found: &mut Vec<Pos2>) {
+        match shape {
+            egui::Shape::Text(text) if text.galley.text() == label => {
+                found.push(text.pos + text.galley.size() * 0.5);
+            }
+            egui::Shape::Vec(shapes) => {
+                for shape in shapes {
+                    positions(shape, label, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for shape in &output.shapes {
+        let mut points = Vec::new();
+        positions(&shape.shape, label, &mut points);
+        found.extend(
+            points
+                .into_iter()
+                .filter(|point| shape.clip_rect.contains(*point)),
+        );
+    }
+    found
+        .into_iter()
+        .min_by(|a, b| a.y.total_cmp(&b.y))
+        .unwrap_or_else(|| panic!("Missing {label}"))
+}
+
+fn click_label(
+    ctx: &Context,
+    app: &mut Texterm,
+    size: egui::Vec2,
+    label: &str,
+) -> egui::FullOutput {
+    let output = frame_output(ctx, app, size, vec![]);
+    let pos = label_position(&output, label);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    frame_output(ctx, app, size, vec![Event::PointerMoved(pos), button(true)]);
+    frame_output(ctx, app, size, vec![button(false)])
+}
+
+#[test]
+fn helper_copies_selected_format_and_opens_package_documentation() {
+    let (ctx, mut app) = bare_app(Config::default());
+    let size = vec2(1200., 900.);
+    app.action(Action::Tool(Tool::Helper), &ctx);
+    for _ in 0..3 {
+        frame_output(&ctx, &mut app, size, vec![]);
+    }
+    frame_output(&ctx, &mut app, size, vec![Event::Text("align".into())]);
+    let output = click_label(&ctx, &mut app, size, "CTAN: amsmath");
+    assert!(output.platform_output.commands.iter().any(|command| matches!(
+        command, egui::OutputCommand::OpenUrl(url) if url.url == "https://ctan.org/pkg/amsmath"
+    )));
+    click_label(&ctx, &mut app, size, "LaTeX");
+    click_label(&ctx, &mut app, size, "Typst");
+    let output = click_label(&ctx, &mut app, size, "Copy");
+    assert!(output.platform_output.commands.iter().any(|command| matches!(
+        command, egui::OutputCommand::CopyText(text) if text.contains("&=") && !text.contains('□')
+    )));
+    assert_eq!(app.info, Some(Action::Tool(Tool::Helper)));
+}
+
+#[test]
+fn helper_opens_typst_documentation() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.typ");
+    fs::write(&path, "").unwrap();
+    for (query, button, url) in [
+        ("fraction", "Typst docs", "https://typst.app/docs/"),
+        (
+            "cetz",
+            "Typst docs (cetz)",
+            "https://typst.app/universe/package/cetz/",
+        ),
+        (
+            "fletcher",
+            "Typst docs (fletcher)",
+            "https://typst.app/universe/package/fletcher/",
+        ),
+    ] {
+        let (ctx, mut app) = bare_app(Config::default());
+        assert!(app.open_project_file(path.clone()));
+        app.action(Action::Tool(Tool::Helper), &ctx);
+        let size = vec2(1200., 900.);
+        for _ in 0..3 {
+            frame_output(&ctx, &mut app, size, vec![]);
+        }
+        frame_output(&ctx, &mut app, size, vec![Event::Text(query.into())]);
+        let output = click_label(&ctx, &mut app, size, button);
+        assert!(
+            output
+                .platform_output
+                .commands
+                .iter()
+                .any(|command| matches!(
+                    command, egui::OutputCommand::OpenUrl(open) if open.url == url
+                )),
+            "{query}"
+        );
+    }
+}
+
+#[test]
+fn helper_remembers_the_last_document_format_for_plain_files() {
+    let (ctx, mut app) = bare_app(Config::default());
+    let folder = tempfile::tempdir().unwrap();
+    for (name, expected) in [
+        ("a.typ", Format::Typst),
+        ("notes.txt", Format::Typst),
+        ("b.md", Format::Markdown),
+        ("more.txt", Format::Markdown),
+        ("c.tex", Format::Latex),
+        ("last.txt", Format::Latex),
+    ] {
+        let path = folder.path().join(name);
+        fs::write(&path, "").unwrap();
+        assert!(app.open_project_file(path));
+        assert_eq!(app.helper_format(), expected, "{name}");
+    }
+    drop(ctx);
 }

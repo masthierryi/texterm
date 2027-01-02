@@ -109,6 +109,10 @@ impl Texterm {
             old.snippet_session = Default::default();
         }
         self.active = index;
+        let format = self.buffers[index].format();
+        if format != Format::Plain {
+            self.tools.last_format = Some(format);
+        }
         if index == 0 {
             self.resolve_document();
         }
@@ -313,6 +317,9 @@ impl Texterm {
         if let Err(error) = saved {
             self.notices = Some(self.save_problem(index, &error));
             return false;
+        }
+        if index == self.active && buffer.format() != Format::Plain {
+            self.tools.last_format = Some(buffer.format());
         }
         self.unsaved = None;
         if let Some(recovery) = &mut self.recovery
