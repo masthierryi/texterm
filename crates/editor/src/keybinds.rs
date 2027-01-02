@@ -211,7 +211,7 @@ const KEYS: &[Key] = &[
     app("format", "insert_equation", "Alt+E", "", Action::Tool(Tool::Equation)),
     app("format", "insert_table", "Alt+T", "edits the table under the cursor, if there is one", Action::Tool(Tool::Table)),
     app("format", "insert_reference", "Alt+R", "searches the project, Zotero, Mendeley, Crossref and arXiv", Action::Tool(Tool::References)),
-    app("format", "writing_helper", "Alt+H", "finds how to write something: equations one below the other, two pictures side by side", Action::Tool(Tool::Helper)),
+    app("format", "writing_helper", "Alt+H", "finds how to write something: equations one below the other, two pictures side by side", Action::WritingHelper),
     app("format", "paste_image", "Ctrl+Alt+V", "saves the picture and writes its figure", Action::PasteImage),
 
     app("tools", "toggle_ai", "F9 | Ctrl+Shift+A", "", Action::Ai),

@@ -102,6 +102,22 @@ pub struct Style<'a> {
     pub files: &'a [PathBuf],
 }
 impl Preview {
+    /// Reads all blocks of a fixed example for a read-only preview.
+    pub fn examples(&mut self, text: &str) -> Vec<Card> {
+        self.parser.is_reading = true;
+        self.parser
+            .parse(&ropey::Rope::from_str(text))
+            .iter()
+            .map(|b| Card {
+                start: b.start_line,
+                end: b.end_line,
+                height: 0.,
+                kind: b.kind.clone(),
+                meta: b.meta.clone(),
+                drawing: None,
+            })
+            .collect()
+    }
     /// Only to read: no line shows its code for being under the cursor, and a paragraph
     /// is a single text.
     pub fn only_read(&mut self) {
@@ -1493,6 +1509,24 @@ fn find_image(style: &Style, file: &str) -> Option<(PathBuf, (u32, u32))> {
 
 #[cfg(test)]
 use crate::editor::buffer::BufferKind;
+/// The style of the tests: no folder, no wrap and letters of 14.
+#[cfg(test)]
+fn plain_style(strings: &Strings) -> Style<'_> {
+    Style {
+        left: [false; 5],
+        comment_opacity: 0.45,
+        project_revision: 0,
+        files: &[],
+        palette: crate::theme::palette(&Default::default()),
+        font: FontId::monospace(14.),
+        mono: FontId::monospace(14.),
+        strings,
+        root: None,
+        parent: None,
+        wrap: false,
+        is_page: false,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1575,20 +1609,7 @@ mod tests {
     fn malformed_math_paints_a_wave_in_the_error_color() {
         let ctx = egui::Context::default();
         let strings = Strings::default();
-        let style = Style {
-            left: [false; 5],
-            comment_opacity: 0.45,
-            project_revision: 0,
-            files: &[],
-            palette: crate::theme::palette(&Default::default()),
-            font: FontId::monospace(14.),
-            mono: FontId::monospace(14.),
-            strings: &strings,
-            root: None,
-            parent: None,
-            wrap: false,
-            is_page: false,
-        };
+        let style = plain_style(&strings);
         ctx.run_ui(Default::default(), |ui| {
             let mut builder = Builder {
                 is_reading: false,
@@ -1731,20 +1752,7 @@ after child
         let mut view = Projection::new(&mut b);
         let mut cards = preview.cards(&b, &mut view).to_vec();
         let strings = Strings::default();
-        let style = Style {
-            left: [false; 5],
-            comment_opacity: 0.45,
-            project_revision: 0,
-            files: &[],
-            palette: crate::theme::palette(&Default::default()),
-            font: FontId::monospace(14.),
-            mono: FontId::monospace(14.),
-            strings: &strings,
-            root: None,
-            parent: None,
-            wrap: false,
-            is_page: false,
-        };
+        let style = plain_style(&strings);
         egui::Context::default().run_ui(Default::default(), |ui| {
             let width = 210.;
             preview.measure(ui, &mut cards, &style, width, 18.);
@@ -1811,20 +1819,7 @@ next",
         let mut preview = Preview::default();
         let mut cache = highlight::Viewport::default();
         let strings = Strings::default();
-        let style = Style {
-            left: [false; 5],
-            comment_opacity: 0.45,
-            project_revision: 0,
-            files: &[],
-            palette: crate::theme::palette(&Default::default()),
-            font: FontId::monospace(14.),
-            mono: FontId::monospace(14.),
-            strings: &strings,
-            root: None,
-            parent: None,
-            wrap: false,
-            is_page: false,
-        };
+        let style = plain_style(&strings);
         ctx.run_ui(Default::default(), |ui| {
             let mut view = Projection::new(&mut b);
             let mut cards = preview.cards(&b, &mut view).to_vec();
@@ -1888,20 +1883,8 @@ next",
         let mut preview = Preview::default();
         let mut view = Projection::new(&mut b);
         let mut cards = preview.cards(&b, &mut view).to_vec();
-        let style = Style {
-            left: [false; 5],
-            comment_opacity: 0.45,
-            project_revision: 0,
-            files: &[],
-            palette: crate::theme::palette(&Default::default()),
-            font: FontId::monospace(14.),
-            mono: FontId::monospace(14.),
-            strings: &Strings::default(),
-            root: None,
-            parent: None,
-            wrap: false,
-            is_page: false,
-        };
+        let strings = Strings::default();
+        let style = plain_style(&strings);
         ctx.run_ui(Default::default(),|ui|{
             preview.measure(ui,&mut cards,&style,780.,18.);
             let parts=|i:usize|&cards[i].drawing.as_ref().unwrap().parts;
@@ -1941,19 +1924,10 @@ next",
         let mut preview = Preview::default();
         let mut view = Projection::new(&mut b);
         let mut cards = preview.cards(&b, &mut view).to_vec();
+        let strings = Strings::default();
         let style = Style {
-            left: [false; 5],
-            font: FontId::monospace(14.),
-            mono: FontId::monospace(14.),
-            palette: crate::theme::palette(&Default::default()),
-            strings: &Strings::default(),
             root: Some(root.path()),
-            parent: None,
-            wrap: false,
-            is_page: false,
-            comment_opacity: 0.45,
-            project_revision: 0,
-            files: &[],
+            ..plain_style(&strings)
         };
         ctx.run_ui(Default::default(), |ui| {
             let mut cache = highlight::Viewport::default();
@@ -2020,18 +1994,8 @@ fn pictures_are_decoded_in_the_background() {
         .unwrap();
     let strings = Strings::default();
     let style = Style {
-        left: [false; 5],
-        comment_opacity: 0.45,
-        project_revision: 0,
-        files: &[],
-        palette: crate::theme::palette(&Default::default()),
-        font: FontId::monospace(14.),
-        mono: FontId::monospace(14.),
-        strings: &strings,
         root: Some(folder.path()),
-        parent: None,
-        wrap: false,
-        is_page: false,
+        ..plain_style(&strings)
     };
     let ctx = egui::Context::default();
     assert!(Picture::open(&ctx, &style, "../maçã.png").is_none());

@@ -23,6 +23,10 @@ pub fn search(ui: &mut Ui) {
     ui.data_mut(|d| d.insert_temp(QUERY.into(), query));
 }
 
+pub fn focus_search(ctx: &egui::Context) {
+    ctx.memory_mut(|memory| memory.request_focus("cheatsheet_field".into()));
+}
+
 /// What is searched, without accents nor upper case.
 pub fn query(ui: &Ui) -> String {
     let query = ui.data(|d| d.get_temp::<String>(QUERY.into()));

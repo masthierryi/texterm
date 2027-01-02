@@ -342,6 +342,7 @@ impl Texterm {
             | Action::Guide
             | Action::About
             | Action::SnippetRef
+            | Action::WritingHelper
             | Action::Cheatsheets => {
                 self.restore_pdf_focus = self.show_pdf && PdfView::focused(ctx);
                 let action = if action == Action::Cheatsheets {
@@ -349,8 +350,11 @@ impl Texterm {
                 } else {
                     action
                 };
-                if matches!(action, Action::SnippetRef | Action::KeyRef | Action::PdfRef) {
+                if action.is_cheatsheet() {
                     self.cheatsheet = action;
+                }
+                if action == Action::WritingHelper {
+                    ui::tools::helper::focus(ctx);
                 }
                 self.info = Some(action);
                 ctx.request_repaint();
@@ -741,12 +745,7 @@ impl Texterm {
                     self.focus_editor = true;
                     closed = true;
                 }
-                Action::Cheatsheets
-                    if matches!(
-                        self.info,
-                        Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
-                    ) =>
-                {
+                Action::Cheatsheets if self.info.is_some_and(Action::is_cheatsheet) => {
                     self.info = None;
                     self.focus_editor = !self.restore_pdf_focus;
                     closed = true;
@@ -824,7 +823,7 @@ impl Texterm {
             i.events
                 .iter()
                 .find_map(|event| match self.bindings.shortcut(event, false) {
-                    Some(target @ (Action::SnippetRef | Action::KeyRef)) => Some(target),
+                    Some(target) if target.is_cheatsheet() => Some(target),
                     // The key of the shortcut sheets closes any of them that is open.
                     Some(Action::Cheatsheets) => Some(action),
                     _ => (self.bindings.pdf_shortcut(
@@ -840,6 +839,7 @@ impl Texterm {
             self.info = (next != action).then_some(next);
             if next != action {
                 self.cheatsheet = next;
+                super::dialogs::focus_cheatsheet(next, ctx);
             }
             self.focus_editor = self.info.is_none() && !self.restore_pdf_focus;
             if self.info.is_none() {
@@ -893,10 +893,7 @@ impl Texterm {
         }
         // The search field of the sheets lets through the keys that change and close the
         // sheets.
-        let is_in_sheet = matches!(
-            self.info,
-            Some(Action::SnippetRef | Action::KeyRef | Action::PdfRef)
-        );
+        let is_in_sheet = self.info.is_some_and(Action::is_cheatsheet);
         if self.field_focused(ctx) && !is_in_sheet {
             // egui locks the arrows one frame after receiving the focus. Cancels the
             // focus movement also on that first key.
@@ -946,7 +943,7 @@ impl Texterm {
             // A window that closes gives the focus back in the next frame.
             return true;
         }
-        if let Some(action @ (Action::SnippetRef | Action::KeyRef | Action::PdfRef)) = self.info {
+        if let Some(action) = self.info.filter(|action| action.is_cheatsheet()) {
             self.cheatsheet_keys(action, ctx);
             return true;
         }

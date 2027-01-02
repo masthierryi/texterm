@@ -135,7 +135,7 @@ fn drawn(ctx: &Context, set: Set, name: &str, size: f32, is_plain: bool) -> Opti
     if let Some(drawn) = ctx.data(|d| d.get_temp::<Drawn>(id)) {
         return Some(drawn);
     }
-    let render = |svg: &str, side: f32| super::styles::rasterize(svg.as_bytes(), px(side));
+    let render = |svg: &str, side: f32| super::styles::rasterize(svg.as_bytes(), px(side), true);
     let own = match set {
         Set::Own(pack) if !is_plain => pack.drawings.get(name),
         _ => None,
@@ -258,7 +258,7 @@ fn images(
 #[test]
 fn every_icon_draws_something_in_every_set() {
     let ink = |image: &egui::ColorImage| image.pixels.iter().filter(|p| p.a() > 100).count();
-    let render = |svg: String| super::styles::rasterize(svg.as_bytes(), 32).unwrap();
+    let render = |svg: String| super::styles::rasterize(svg.as_bytes(), 32, true).unwrap();
     for (name, ..) in lines() {
         let image = render(wrap(&glyph(name, "#fff", 1.75, "round").unwrap()));
         assert!((15..700).contains(&ink(&image)), "{name}: {}", ink(&image));
@@ -268,7 +268,7 @@ fn every_icon_draws_something_in_every_set() {
     assert_eq!(packs.len(), 4);
     for (_, pack) in packs {
         for (name, svg) in &pack.drawings {
-            let count = ink(&super::styles::rasterize(svg, 32).unwrap());
+            let count = ink(&super::styles::rasterize(svg, 32, true).unwrap());
             // A window made of pixels covers the whole square.
             let most = if pack.name == "pixels" { 1025 } else { 1000 };
             assert!((60..most).contains(&count), "{} {name}: {count}", pack.name);

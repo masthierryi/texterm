@@ -217,7 +217,7 @@ impl Picture {
     fn decode(&self, part: Option<Part>, scale: f32) -> Option<ColorImage> {
         if self.is_svg {
             let side = self.size.max_elem() * scale;
-            let whole = super::super::rasterize(&self.bytes, side.round().max(1.) as u32)?;
+            let whole = super::super::rasterize(&self.bytes, side.round().max(1.) as u32, true)?;
             // The drawing starts at the corner of a square.
             let used = (self.size * scale).round();
             let used = [used.x, used.y].map(|side| (side as usize).clamp(1, whole.width()));

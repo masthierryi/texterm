@@ -1230,7 +1230,7 @@ pub fn icon(ctx: &egui::Context, c: &Config, name: &str, size: f32) -> Option<eg
     }
     let texture = fs::read(folder.join(format!("{name}.svg")))
         .ok()
-        .and_then(|bytes| rasterize(&bytes, px))
+        .and_then(|bytes| rasterize(&bytes, px, true))
         .map(|image| ctx.load_texture(format!("icon_{name}"), image, Default::default()));
     ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
     texture
@@ -1255,19 +1255,26 @@ pub(super) fn svg_side(svg: &str) -> Option<f32> {
     Some(size.width().max(size.height()))
 }
 
-pub(super) fn rasterize(svg: &[u8], px: u32) -> Option<egui::ColorImage> {
+/// Draws an SVG with its larger side in `px`. `is_square` keeps the empty part of the
+/// smaller side, for an icon that goes in a square place.
+pub(super) fn rasterize(svg: &[u8], px: u32, is_square: bool) -> Option<egui::ColorImage> {
     use resvg::tiny_skia;
     let tree = drawing(svg)?;
-    let mut pixmap = tiny_skia::Pixmap::new(px, px)?;
     let size = tree.size();
     let scale = px as f32 / size.width().max(size.height()).max(1.);
+    let side = |length: f32| match is_square {
+        true => px,
+        false => ((length * scale).ceil() as u32).clamp(1, px),
+    };
+    let (width, height) = (side(size.width()), side(size.height()));
+    let mut pixmap = tiny_skia::Pixmap::new(width, height)?;
     resvg::render(
         &tree,
         tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
     Some(egui::ColorImage::from_rgba_premultiplied(
-        [px as usize, px as usize],
+        [width as usize, height as usize],
         pixmap.data(),
     ))
 }
@@ -1470,7 +1477,7 @@ mod tests {
         assert_eq!(template.params["pin_window_controls"].as_bool(), Some(true));
         assert_eq!(Tui.button_radius(&c), 0);
         let svg = br#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8" fill="red"/></svg>"#;
-        let image = rasterize(svg, 16).unwrap();
+        let image = rasterize(svg, 16, true).unwrap();
         assert_eq!(image.size, [16, 16]);
         assert_eq!(image.pixels[0], Color32::RED);
         let parts = nine_slice_parts(

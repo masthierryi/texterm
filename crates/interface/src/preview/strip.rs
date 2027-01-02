@@ -100,7 +100,7 @@ fn blocks(
         None
     })
 }
-fn style<'a>(c: &Config, s: &'a Strings) -> Style<'a> {
+pub(crate) fn style<'a>(c: &Config, s: &'a Strings) -> Style<'a> {
     Style {
         left: [true; 5],
         palette: crate::theme::palette(c),

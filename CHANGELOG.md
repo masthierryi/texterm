@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added
+
+- **The writing helper has what a first article needs:** a whole article to start from, title, abstract, sections, table of contents, paragraphs, bold and italic, formulas inside the text, list of references, language, margins and space between lines.
+
+### Changed
+
+- **The writing helper is a tab of the cheatsheets.** Each way shows its result, and one format at a time: the one of the document, or another chosen beside the search.
+
+### Fixed
+
+- The pictures of the writing helper show their letters.
+
 ## 0.6.2-beta.1
 
 ### Added
