@@ -910,7 +910,7 @@ print("${1:Hello}")$0
 @latex
 \begin{circuitikz}
   \draw (${1:0,0}) to[battery1] (${2:0,2})
-    to[${5:R}, l=$${5:R}$] (${3:3,2}) -- (${4:3,0}) -- (${1:0,0});
+    to[${5:R}, l=$${6:R}$] (${3:3,2}) -- (${4:3,0}) -- (${1:0,0});
 \end{circuitikz}$0
 @@ Drawing with CeTZ
 @command cetz canvas
