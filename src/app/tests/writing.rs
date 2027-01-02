@@ -200,7 +200,7 @@ fn the_writing_helper_inserts_what_was_asked() {
         assert!(app.open_project_file(path));
         let at = text.chars().take_while(|c| *c != '🙂').count() + 1;
         app.buffers[0].move_to(if file == "a.typ" { at + 1 } else { at }, false);
-        app.action(Action::Tool(Tool::Helper), &ctx);
+        app.action(Action::WritingHelper, &ctx);
         let size = vec2(1100., 760.);
         draw(&ctx, &mut app, size, vec![]);
         draw(&ctx, &mut app, size, vec![Event::Text(query.into())]);
@@ -230,7 +230,7 @@ fn helper_selects_with_the_arrow_keys() {
     )
     .unwrap();
     assert!(app.open_project_file(path));
-    app.action(Action::Tool(Tool::Helper), &ctx);
+    app.action(Action::WritingHelper, &ctx);
     let size = vec2(1100., 760.);
     draw(&ctx, &mut app, size, vec![]);
     draw(
@@ -332,7 +332,7 @@ fn explicit_package_action_still_preserves_grouped_packages() {
 fn cheatsheets_keep_their_size_when_searching() {
     for size in [vec2(1100., 760.), vec2(700., 480.)] {
         let (ctx, mut app) = bare_app(Config::default());
-        app.action(Action::Tool(Tool::Helper), &ctx);
+        app.action(Action::WritingHelper, &ctx);
         for _ in 0..3 {
             draw(&ctx, &mut app, size, vec![]);
         }
@@ -425,7 +425,7 @@ fn click_label(
 fn helper_copies_selected_format_and_opens_package_documentation() {
     let (ctx, mut app) = bare_app(Config::default());
     let size = vec2(1200., 900.);
-    app.action(Action::Tool(Tool::Helper), &ctx);
+    app.action(Action::WritingHelper, &ctx);
     for _ in 0..3 {
         frame_output(&ctx, &mut app, size, vec![]);
     }
@@ -440,7 +440,7 @@ fn helper_copies_selected_format_and_opens_package_documentation() {
     assert!(output.platform_output.commands.iter().any(|command| matches!(
         command, egui::OutputCommand::CopyText(text) if text.contains("&=") && !text.contains('□')
     )));
-    assert_eq!(app.info, Some(Action::Tool(Tool::Helper)));
+    assert_eq!(app.info, Some(Action::WritingHelper));
 }
 
 #[test]
@@ -463,7 +463,7 @@ fn helper_opens_typst_documentation() {
     ] {
         let (ctx, mut app) = bare_app(Config::default());
         assert!(app.open_project_file(path.clone()));
-        app.action(Action::Tool(Tool::Helper), &ctx);
+        app.action(Action::WritingHelper, &ctx);
         let size = vec2(1200., 900.);
         for _ in 0..3 {
             frame_output(&ctx, &mut app, size, vec![]);

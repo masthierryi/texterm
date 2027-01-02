@@ -99,7 +99,6 @@ pub fn open(tool: Tool, selection: &str, format: Format) -> Box<dyn Panel> {
         Tool::Equation => Box::new(equation::Equation::open(selection, format)),
         Tool::Table => Box::new(table::Table::open(selection, format)),
         Tool::References => Box::new(references::References::default()),
-        Tool::Helper => Box::new(helper::Helper::new(format)),
     }
 }
 

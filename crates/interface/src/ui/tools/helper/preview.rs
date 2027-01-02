@@ -7,11 +7,15 @@ use crate::{
     config::Config,
     i18n::Strings,
     preview::renderer::{Card, Preview},
+    ui::styles::rasterize,
 };
 use std::{
     collections::HashMap,
     sync::mpsc::{self, Receiver},
 };
+
+/// The larger side of a drawing, in pixels.
+const SIDE: u32 = 320;
 
 #[derive(Default)]
 pub(super) struct Previews {
@@ -26,6 +30,14 @@ enum Entry {
 
 fn drawing(title: &str) -> Option<&'static [u8]> {
     Some(match title {
+        "List of references" => include_bytes!("../../../../data/writing-previews/references.svg"),
+        "Article to start from" => include_bytes!("../../../../data/writing-previews/article.svg"),
+        "Table of contents" => include_bytes!("../../../../data/writing-previews/contents.svg"),
+        "Language of the document" => {
+            include_bytes!("../../../../data/writing-previews/language.svg")
+        }
+        "Page size and margins" => include_bytes!("../../../../data/writing-previews/margins.svg"),
+        "Space between lines" => include_bytes!("../../../../data/writing-previews/spacing.svg"),
         "Drawing with TikZ" => include_bytes!("../../../../data/writing-previews/tikz.svg"),
         "Function plot with pgfplots" => {
             include_bytes!("../../../../data/writing-previews/pgfplots.svg")
@@ -49,30 +61,19 @@ fn drawing(title: &str) -> Option<&'static [u8]> {
     })
 }
 
-fn rasterize(bytes: &[u8]) -> Option<egui::ColorImage> {
-    use resvg::{tiny_skia, usvg};
-    let options = usvg::Options {
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_string: Box::new(|_, _| None),
-            ..Default::default()
-        },
-        ..Default::default()
+/// What Fast Mode reads to draw an example. LaTeX draws for all the formats that have it.
+fn source(way: &Way, format: Format) -> String {
+    let format = if way.codes[0].is_empty() {
+        format
+    } else {
+        Format::Latex
     };
-    let tree = usvg::Tree::from_data(bytes, &options).ok()?;
-    let size = tree.size();
-    let scale = 320. / size.width().max(size.height());
-    let width = (size.width() * scale).ceil().max(1.) as u32;
-    let height = (size.height() * scale).ceil().max(1.) as u32;
-    let mut pixels = tiny_skia::Pixmap::new(width, height)?;
-    resvg::render(
-        &tree,
-        tiny_skia::Transform::from_scale(scale, scale),
-        &mut pixels.as_mut(),
-    );
-    Some(egui::ColorImage::from_rgba_premultiplied(
-        [width as usize, height as usize],
-        pixels.data(),
-    ))
+    let example = insertion(way, format);
+    if example.is_math {
+        format!("\\[{}\\]", example.text)
+    } else {
+        example.text
+    }
 }
 
 impl Previews {
@@ -89,25 +90,13 @@ impl Previews {
                 let (tx, rx) = mpsc::channel();
                 let ctx = ui.ctx().clone();
                 std::thread::spawn(move || {
-                    let _ = tx.send(rasterize(bytes));
+                    let _ = tx.send(rasterize(bytes, SIDE, false));
                     ctx.request_repaint();
                 });
                 return Entry::Loading(rx);
             }
-            // LaTeX and Markdown examples share the mathematical content of the LaTeX form.
-            let source_format = if !way.codes[0].is_empty() {
-                Format::Latex
-            } else {
-                format
-            };
-            let example = insertion(way, source_format);
-            let text = if example.is_math {
-                format!("\\[{}\\]", example.text)
-            } else {
-                example.text
-            };
             let mut preview = Preview::default();
-            let cards = preview.examples(&text);
+            let cards = preview.examples(&source(way, format));
             Entry::Fast(Box::new(preview), cards)
         });
         if let Entry::Loading(rx) = entry
@@ -179,26 +168,18 @@ mod tests {
     fn every_example_has_a_local_preview() {
         for way in super::super::WAYS.iter() {
             if let Some(bytes) = drawing(way.title) {
-                assert!(rasterize(bytes).is_some(), "{}", way.title);
+                // resvg comes without letters: they have to be paths.
+                let svg = std::str::from_utf8(bytes).unwrap();
+                assert!(!svg.contains("<text"), "{}", way.title);
+                assert!(rasterize(bytes, SIDE, false).is_some(), "{}", way.title);
                 continue;
             }
             for format in [Format::Latex, Format::Typst, Format::Markdown] {
                 if way.codes[index(format)].is_empty() {
                     continue;
                 }
-                let source = if !way.codes[0].is_empty() {
-                    Format::Latex
-                } else {
-                    format
-                };
-                let example = insertion(way, source);
-                let text = if example.is_math {
-                    format!("\\[{}\\]", example.text)
-                } else {
-                    example.text
-                };
                 assert!(
-                    !Preview::default().examples(&text).is_empty(),
+                    !Preview::default().examples(&source(way, format)).is_empty(),
                     "{} {format:?}",
                     way.title
                 );

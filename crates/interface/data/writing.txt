@@ -1,3 +1,249 @@
+@@ Article to start from
+@command documentclass document
+@title-pt Artigo para começar
+@note Use in an empty file to start a whole article.
+@? article paper whole complete start begin beginner skeleton structure template document new artigo inteiro completo começar início iniciante esqueleto estrutura modelo documento novo trabalho
+@latex
+\documentclass[12pt, a4paper]{article}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath, graphicx, hyperref}
+
+\title{${1:Title}}
+\author{${2:Author}}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+${3:Summary of the article.}
+\end{abstract}
+
+\section{Introduction}
+${4:What the problem is.}$0
+
+\section{Method}
+
+\section{Results}
+
+\section{Conclusion}
+
+\end{document}
+@typst
+#set page(paper: "a4", margin: 2.5cm, numbering: "1")
+#set text(size: 12pt)
+#set par(justify: true)
+#set heading(numbering: "1.1")
+
+#align(center)[
+  #text(size: 17pt)[*${1:Title}*]
+
+  ${2:Author}
+
+  *Abstract*
+]
+#pad(x: 2em)[${3:Summary of the article.}]
+
+= Introduction
+${4:What the problem is.}$0
+
+= Method
+
+= Results
+
+= Conclusion
+@markdown
+---
+title: ${1:Title}
+author: ${2:Author}
+---
+
+## Abstract
+
+${3:Summary of the article.}
+
+# Introduction
+
+${4:What the problem is.}$0
+
+# Method
+
+# Results
+
+# Conclusion
+@@ Title, author and date
+@command title author date maketitle
+@title-pt Título, autor e data
+@note Use at the start of the document to identify the work.
+@? title author date name heading cover top first page título autor data nome capa topo primeira página
+@latex
+\title{${1:Title}}
+\author{${2:Author}}
+\date{\today}
+\maketitle$0
+@typst
+#align(center)[
+  #text(size: 17pt)[*${1:Title}*]
+
+  ${2:Author}
+
+  #datetime.today().display()
+]$0
+@markdown
+---
+title: ${1:Title}
+author: ${2:Author}
+date: ${3:2027-01-01}
+---$0
+@@ Abstract
+@command abstract
+@title-pt Resumo
+@note Use after the title to summarize the work in one paragraph.
+@? abstract summary overview article resumo sumarizar síntese artigo
+@latex
+\begin{abstract}
+${1:Summary of the article.}$0
+\end{abstract}
+@typst
+#align(center)[*Abstract*]
+#pad(x: 2em)[${1:Summary of the article.}$0]
+@markdown
+## Abstract
+
+${1:Summary of the article.}$0
+@@ Sections and subsections
+@command section subsection heading
+@title-pt Seções e subseções
+@note Use to divide the text into numbered parts with titles.
+@? section subsection heading chapter part topic divide organize introduction seção seções subseção título capítulo parte tópico dividir organizar introdução
+@latex
+\section{${1:Introduction}}
+${2:Text}
+
+\subsection{${3:First topic}}
+${4:Text}$0
+@typst
+#set heading(numbering: "1.1")
+= ${1:Introduction}
+${2:Text}
+
+== ${3:First topic}
+${4:Text}$0
+@markdown
+# ${1:Introduction}
+
+${2:Text}
+
+## ${3:First topic}
+
+${4:Text}$0
+@@ Section without a number
+@renderer pandoc
+@command section*
+@title-pt Seção sem número
+@note Use for parts outside the numbering, such as acknowledgements.
+@? section heading unnumbered without number acknowledgements thanks seção título sem número numeração agradecimentos
+@latex
+\section*{${1:Acknowledgements}}
+${2:Text}$0
+@typst
+#heading(numbering: none)[${1:Acknowledgements}]
+${2:Text}$0
+@markdown
+# ${1:Acknowledgements} {.unnumbered}
+
+${2:Text}$0
+@@ Table of contents
+@command tableofcontents outline
+@title-pt Sumário
+@note Use to list the sections and their pages automatically.
+@? table contents index toc list sections pages summary outline sumário índice lista seções páginas conteúdo
+@latex
+\tableofcontents
+@typst
+#outline()
+@@ New paragraph
+@command par parbreak
+@title-pt Novo parágrafo
+@note Use a blank line to start a paragraph; a single line break does not start one.
+@? paragraph new line break blank separate text parágrafo novo linha quebra branco separar pular texto
+@latex
+${1:First paragraph.}
+
+${2:Second paragraph.}$0
+@typst
+${1:First paragraph.}
+
+${2:Second paragraph.}$0
+@markdown
+${1:First paragraph.}
+
+${2:Second paragraph.}$0
+@@ Bold and italic text
+@command textbf textit emph strong
+@title-pt Texto em negrito e itálico
+@note Use to highlight words in a sentence.
+@? bold italic emphasis highlight strong text letter font negrito itálico ênfase destacar destaque forte texto letra fonte
+@latex
+\textbf{${1:bold}} and \textit{${2:italic}}$0
+@typst
+*${1:bold}* and _${2:italic}_$0
+@markdown
+**${1:bold}** and *${2:italic}*$0
+@@ Signs such as % and $ in the text
+@command escape
+@title-pt Sinais como % e $ no texto
+@note Use a backslash before the signs that are also commands.
+@? percent dollar ampersand hash underscore special character sign escape symbol backslash money porcentagem cifrão dinheiro cerquilha sublinhado caractere especial sinal escapar símbolo barra
+@latex
+50\%, R\$ 10, A \& B, \#1, file\_name$0
+@typst
+50%, R\$ 10, A & B, \#1, file\_name$0
+@markdown
+50%, R\$ 10, A & B, \#1, file\_name$0
+@@ Comment that is not printed
+@command comment
+@title-pt Comentário que não é impresso
+@note Use to leave a note in the code that stays out of the page.
+@? comment note hide hidden reminder ignore disable code comentário nota esconder oculto lembrete ignorar desativar código
+@latex
+${2:Text} % ${1:Note}$0
+@typst
+${2:Text} // ${1:Note}$0
+@markdown
+${2:Text} <!-- ${1:Note} -->$0
+@@ Language of the document
+@command babel lang
+@title-pt Idioma do documento
+@note Use in the preamble to translate automatic names and divide words correctly.
+@? language portuguese brazilian english translate hyphenation babel idioma língua português brasileiro inglês traduzir hifenização
+@latex
+\usepackage[${1:brazilian}]{babel}$0 % add this to the preamble
+@typst
+#set text(lang: "${1:pt}", region: "${2:br}")$0
+@markdown
+---
+lang: ${1:pt-BR}
+---$0
+@@ Page size and margins
+@command geometry
+@title-pt Tamanho da página e margens
+@note Use in the preamble to set the paper and the space around the text.
+@? page paper size margin margins a4 letter border layout geometry página papel folha tamanho margem margens borda
+@latex
+\usepackage[a4paper, margin=${1:2.5cm}]{geometry}$0 % add this to the preamble
+@typst
+#set page(paper: "a4", margin: ${1:2.5cm})$0
+@@ Space between lines
+@command setspace onehalfspacing linespread
+@title-pt Espaço entre linhas
+@note Use in the preamble to open the lines of the whole text.
+@? line spacing space between lines double one half abnt leading espaçamento espaço entre linhas entrelinha duplo um meio
+@latex
+\usepackage{setspace} % add this to the preamble
+\onehalfspacing$0
+@typst
+#set par(leading: ${1:1em})$0
 @@ Equations one below the other, aligned
 @renderer math
 @command align aligned
@@ -176,6 +422,18 @@ $ ${1:a} = ${2:b}$0 $
 $$
 ${1:a} = ${2:b}$0
 $$
+@@ Formula inside the text
+@renderer math
+@command math
+@title-pt Fórmula dentro do texto
+@note Use to write a short formula in the middle of a sentence.
+@? formula inline inside middle sentence text math dollar fórmula dentro meio frase texto matemática cifrão
+@latex
+$${1:E = mc^2}$$0
+@typst
+$${1:E = m c^2}$$0
+@markdown
+$${1:E = mc^2}$$0
 @@ Text above or below a sign
 @renderer math
 @command overset underset
@@ -220,6 +478,32 @@ underbrace(${1:a} + ${2:b}, "${3:note}") + ${4:c}$0
 frac(${1:a}, ${2:b})$0
 @markdown
 \frac{${1:a}}{${2:b}}$0
+@@ Exponent and index
+@renderer math
+@math
+@command attach superscript
+@title-pt Expoente e índice
+@note Use to raise a term to a power or to number it below.
+@? exponent power squared superscript subscript index raised small above below expoente potência quadrado elevado sobrescrito subscrito índice
+@latex
+${1:x}^{${2:2}} + ${1:x}_{${3:i}}$0
+@typst
+${1:x}^(${2:2}) + ${1:x}_(${3:i})$0
+@markdown
+${1:x}^{${2:2}} + ${1:x}_{${3:i}}$0
+@@ Square root
+@renderer math
+@math
+@command sqrt root
+@title-pt Raiz quadrada
+@note Use to write the root of a number or an expression.
+@? square root radical raiz quadrada radical
+@latex
+\sqrt{${1:x}}$0
+@typst
+sqrt(${1:x})$0
+@markdown
+\sqrt{${1:x}}$0
 @@ Sum with limits
 @renderer math
 @command sum
@@ -474,6 +758,24 @@ ${1:Term}
 #cite(<${1:key}$0>)
 @markdown
 [@${1:key}$0]
+@@ List of references
+@renderer pandoc
+@command bibliography printbibliography bibliographystyle
+@title-pt Lista de referências
+@note Use at the end to print the cited works of the .bib file.
+@? references bibliography list works cited sources end bibtex bib referências bibliografia lista obras citadas fontes fim
+@rank bibliografia
+@rank bibliography
+@latex
+\bibliographystyle{${2:plain}}
+\bibliography{${1:references}}$0
+@typst
+#bibliography("${1:references}.bib")$0
+@markdown
+# References
+
+::: {#refs}
+:::$0
 @@ Refer to a figure, table or equation
 @command ref
 @title-pt Referir uma figura, tabela ou equação
@@ -618,7 +920,7 @@ print("${1:Hello}")$0
 @? figure code drawing diagram cetz figura código desenho diagrama
 @rank figure in code
 @partial
-@import @preview/cetz:0.3.1
+@import @preview/cetz:0.4.2
 @typst
 #cetz.canvas({
   import cetz.draw: *
@@ -632,7 +934,7 @@ print("${1:Hello}")$0
 @? figure code drawing diagram arrows fletcher figura código desenho diagrama setas
 @rank figure in code
 @partial
-@import @preview/fletcher:0.5.1
+@import @preview/fletcher:0.5.8
 @typst
 #fletcher.diagram(
   fletcher.node((0, 0), [${1:A}]),

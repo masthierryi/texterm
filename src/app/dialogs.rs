@@ -7,6 +7,15 @@
 use super::*;
 use crate::i18n::tr;
 
+/// The field where one types in a tab of the cheatsheets.
+pub(super) fn focus_cheatsheet(tab: Action, ctx: &Context) {
+    if tab == Action::WritingHelper {
+        ui::tools::helper::focus(ctx);
+    } else {
+        ui::help_modals::focus_search(ctx);
+    }
+}
+
 impl Texterm {
     pub(super) fn dirty_for(&self, pending: Pending) -> Option<usize> {
         match pending {
@@ -706,8 +715,6 @@ impl Texterm {
     }
 
     fn cheatsheet_dialog(&mut self, action: Action, ctx: &Context) {
-        use crate::editor::keymap::Tool;
-        let helper = Action::Tool(Tool::Helper);
         let mut switch = None;
         let mut insertion = None;
         let format = self.active().format();
@@ -732,7 +739,7 @@ impl Texterm {
                             (Action::SnippetRef, self.strings.snippets_tab.as_str()),
                             (Action::KeyRef, self.strings.keybindings_tab.as_str()),
                             (Action::PdfRef, self.strings.interface_pdf_tab.as_str()),
-                            (helper, crate::i18n::tr("Writing helper")),
+                            (Action::WritingHelper, crate::i18n::tr("Writing helper")),
                         ] {
                             if ui::widgets::tab(ui, palette, label, action == tab).clicked() {
                                 switch = Some(tab);
@@ -741,7 +748,7 @@ impl Texterm {
                     });
                 });
                 ui.add_space(4.);
-                if action == helper {
+                if action == Action::WritingHelper {
                     let height = (side - (ui.cursor().top() - top)).max(0.);
                     insertion = self.tools.helper.contents(
                         ui,
@@ -795,11 +802,7 @@ impl Texterm {
         } else if let Some(tab) = switch {
             self.info = Some(tab);
             self.cheatsheet = tab;
-            if tab == helper {
-                ui::tools::helper::focus(ctx);
-            } else {
-                ui::help_modals::focus_search(ctx);
-            }
+            focus_cheatsheet(tab, ctx);
             ctx.request_repaint();
         } else if modal.should_close() {
             self.info = None;

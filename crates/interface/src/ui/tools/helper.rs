@@ -1,11 +1,11 @@
 //! How to write something, for who knows what they want and not its command.
 //!
 //! The idea: one looks for the intention ("equation on top of another") in a short table
-//! with the words of both languages, `data/writing.txt`. Each way shows the code of the
-//! open document with a button to insert it, and beside it the same in the other language,
-//! LaTeX or Typst, which teaches one to who knows the other. In: the search and the format.
-//! Out: the code and the packages it needs.
-use super::{Answer, Desk, Insertion, Panel};
+//! with the words of both languages, `data/writing.txt`. Each way shows its result and its
+//! code in the format of the open document, with a button to insert it. Another format can
+//! be chosen to read and copy. It is a tab of the cheatsheets. In: the search and the
+//! format. Out: the code and the packages it needs.
+use super::Insertion;
 use crate::{
     config::Config,
     editor::{highlight, syntax::Syntax},
@@ -13,7 +13,7 @@ use crate::{
     i18n::tr,
     network,
     symbols::fold,
-    ui::{dialogs::sized_modal, widgets},
+    ui::widgets,
 };
 use std::sync::LazyLock;
 mod preview;
@@ -264,7 +264,7 @@ impl Helper {
         ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(part(16.5, 26.5))
-                .layout(egui::Layout::bottom_up(egui::Align::Min)),
+                .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(part(16.5, 26.5)));
                 if usable {
@@ -584,21 +584,6 @@ impl Helper {
     }
 }
 
-impl Panel for Helper {
-    fn show(&mut self, ctx: &egui::Context, desk: &mut Desk<'_>) -> Option<Answer> {
-        let config = desk.config.clone();
-        let width = config.ui_font_size * 56.;
-        let height = (ctx.content_rect().height() - 200.).clamp(120., 560.);
-        let modal = sized_modal(ctx, &config, "helper", tr("Writing helper"), width, |ui| {
-            self.contents(ui, &config, desk.strings, self.format, height)
-        });
-        match modal.inner {
-            Some(insertion) => Some(Answer::Insert(insertion)),
-            None => modal.should_close().then_some(Answer::Close),
-        }
-    }
-}
-
 #[test]
 fn an_intention_finds_its_code() {
     use Format::{Latex, Markdown, Typst};
@@ -629,6 +614,34 @@ fn an_intention_finds_its_code() {
     assert_eq!(align.packages, ["amsmath"]);
     let before: String = align.text.chars().take(align.cursor.unwrap()).collect();
     assert!(before.ends_with("&= d"), "{before}");
+}
+
+/// Who writes the first article finds each part of it with the words of who never did.
+#[test]
+fn a_whole_article_is_discoverable() {
+    for (query, title) in [
+        ("começar um artigo", "Article to start from"),
+        ("título e autor", "Title, author and date"),
+        ("resumo", "Abstract"),
+        ("new section", "Sections and subsections"),
+        ("agradecimentos", "Section without a number"),
+        ("sumário", "Table of contents"),
+        ("novo parágrafo", "New paragraph"),
+        ("negrito", "Bold and italic text"),
+        ("porcentagem", "Signs such as % and $ in the text"),
+        ("comentário", "Comment that is not printed"),
+        ("português", "Language of the document"),
+        ("margens", "Page size and margins"),
+        ("espaçamento entre linhas", "Space between lines"),
+        ("fórmula no meio da frase", "Formula inside the text"),
+        ("x squared", "Exponent and index"),
+        ("raiz quadrada", "Square root"),
+        ("bibliografia", "List of references"),
+    ] {
+        for format in [Format::Latex, Format::Typst] {
+            assert_eq!(search(query, format)[0].title, title, "{query}");
+        }
+    }
 }
 
 /// Partial entries explicitly lack a LaTeX or Typst equivalent.
@@ -775,7 +788,7 @@ fn copied_examples_include_dependency_instructions() {
     );
     let drawing = search("cetz", Format::Typst)[0];
     assert!(shown_code(drawing, Format::Typst).starts_with(
-        "// #import \"@preview/cetz:0.3.1\" // add this to the document preamble\n#cetz.canvas"
+        "// #import \"@preview/cetz:0.4.2\" // add this to the document preamble\n#cetz.canvas"
     ));
     let fraction = search("fraction", Format::Markdown)[0];
     assert!(

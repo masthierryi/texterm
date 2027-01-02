@@ -211,14 +211,6 @@ impl Texterm {
     }
 
     pub(super) fn open_tool(&mut self, tool: Tool, ctx: &Context) {
-        if tool == Tool::Helper {
-            self.restore_pdf_focus = self.show_pdf && PdfView::focused(ctx);
-            self.cheatsheet = Action::Tool(Tool::Helper);
-            self.info = Some(self.cheatsheet);
-            ui::tools::helper::focus(ctx);
-            ctx.request_repaint();
-            return;
-        }
         self.completion = None;
         let buffer = &mut self.buffers[self.active];
         let format = match buffer.kind {

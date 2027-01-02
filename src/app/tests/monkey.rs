@@ -63,13 +63,9 @@ const TYPST: &str = "= Maré 🌊\n\nTexto *forte*, $sum_(i=1)^n x_i$.\n\n#figur
 fn action(dice: &mut Dice) -> Option<Action> {
     let action = match dice.roll(10) {
         0 => Action::Sheet(dice.pick(&[PageView::Single, PageView::Beside])),
-        1 => Action::Tool(dice.pick(&[
-            Tool::Symbols,
-            Tool::Equation,
-            Tool::Table,
-            Tool::References,
-            Tool::Helper,
-        ])),
+        1 => {
+            Action::Tool(dice.pick(&[Tool::Symbols, Tool::Equation, Tool::Table, Tool::References]))
+        }
         2 => Action::SetVim(dice.roll(2) == 0),
         _ => dice.pick(COMMANDS),
     };

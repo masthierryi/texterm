@@ -29,8 +29,6 @@ pub enum Tool {
     Equation,
     Table,
     References,
-    /// How to write what one wants, by the intention.
-    Helper,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,6 +96,8 @@ pub enum Action {
     PdfRef,
     ToggleRender,
     KeyRef,
+    /// How to write what one wants, by the intention.
+    WritingHelper,
     DraftRun,
     CleanBuild,
     CleanAuxRebuild,
@@ -174,7 +174,7 @@ pub const COMMANDS: &[Action] = &[
     Action::Tool(Tool::Equation),
     Action::Tool(Tool::Table),
     Action::Tool(Tool::References),
-    Action::Tool(Tool::Helper),
+    Action::WritingHelper,
     Action::Find,
     Action::Replace,
     Action::FindNext(false),
@@ -247,13 +247,21 @@ pub const COMMANDS: &[Action] = &[
 ];
 
 impl Action {
+    /// The tabs of the quick reference, which share one window.
+    pub fn is_cheatsheet(self) -> bool {
+        matches!(
+            self,
+            Self::SnippetRef | Self::KeyRef | Self::PdfRef | Self::WritingHelper
+        )
+    }
+
     pub fn label(self, strings: &Strings) -> &str {
         match self {
             Self::Tool(Tool::Symbols) => "Symbols...",
             Self::Tool(Tool::Equation) => "Equation...",
             Self::Tool(Tool::Table) => "Table...",
             Self::Tool(Tool::References) => "Reference...",
-            Self::Tool(Tool::Helper) => "Writing helper...",
+            Self::WritingHelper => "Writing helper...",
             Self::NewProject => "New project...",
             Self::Ai => &strings.ai_assistant,
             Self::Git => &strings.git_title,
@@ -419,9 +427,12 @@ impl Action {
             Self::TextColor | Self::Extract | Self::DrawOutside => {
                 matches!(format, Format::Latex | Format::Typst)
             }
-            Self::Bold | Self::Italic | Self::Comment | Self::PasteImage | Self::Tool(_) => {
-                format != Format::Plain
-            }
+            Self::Bold
+            | Self::Italic
+            | Self::Comment
+            | Self::PasteImage
+            | Self::WritingHelper
+            | Self::Tool(_) => format != Format::Plain,
             _ => true,
         }
     }
