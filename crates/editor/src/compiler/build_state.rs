@@ -22,7 +22,7 @@ use tempfile::TempDir;
 
 const STATE: &str = ".sync";
 const AUX: &[&str] = &[
-    "aux", "toc", "lof", "lot", "bbl", "bcf", "blg", "out", "idx", "ind", "nav", "snm",
+    "aux", "retex", "toc", "lof", "lot", "bbl", "bcf", "blg", "out", "idx", "ind", "nav", "snm",
 ];
 
 const CANCELLED: &[&str] = &["aux", "bbl", "bcf", "fdb_latexmk", "fls"];

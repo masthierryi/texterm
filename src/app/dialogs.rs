@@ -222,6 +222,10 @@ impl Texterm {
             self.image_conflict_dialog(ctx);
             return;
         }
+        if self.notices.is_none() && self.pending.is_none() && self.missing_packages.is_some() {
+            self.packages_dialog(ctx);
+            return;
+        }
         if !self.collaboration.isolated() {
             self.collaboration.git_available = self.git.as_ref().is_some_and(|g| g.repo.is_some());
         }
@@ -560,6 +564,7 @@ impl Texterm {
 
         use crate::ui::settings_modal::{self, SettingsAction};
         let previous = (draft.window_backdrop, draft.transparent_surface());
+        settings_modal::set_has_project(ctx, self.project.project_root.is_some());
         let action = settings_modal::show(
             ctx,
             draft,
@@ -809,6 +814,55 @@ impl Texterm {
             ui::help_modals::forget_search(ctx);
             self.focus_editor = !self.restore_pdf_focus;
             ctx.request_repaint();
+        }
+    }
+
+    /// Nothing is downloaded before this answer, unless the person chose so for good.
+    fn packages_dialog(&mut self, ctx: &Context) {
+        use ui::dialogs::*;
+        let Some(missing) = &mut self.missing_packages else {
+            return;
+        };
+        let title = "Download LaTeX packages?";
+        let modal = modal_shell(ctx, &self.config, "latex-packages", title, |ui| {
+            ui.label(tr(
+                "The document uses packages that are not on this computer:",
+            ));
+            dot_list(ui, missing.names.iter().cloned());
+            let text = match missing.size {
+                Some(bytes) => message(
+                    tr("They take {size}, plus what they need in turn."),
+                    "size",
+                    &super::build::weight(bytes),
+                ),
+                None => tr("The size of each one appears during the download. The first download also brings the list of packages of TeX Live, with about 2 MB.").to_owned(),
+            };
+            ui.add(egui::Label::new(RichText::new(text).weak()).wrap());
+            ui::widgets::toggle(ui, "Always download without asking", &mut missing.is_always);
+            Footer {
+                cancel: "Not now",
+                primary: "Download and compile",
+                ..Default::default()
+            }
+            .modal_footer(ui, &self.config)
+            .map(|choice| choice == Choice::Primary)
+        });
+        let answer = modal.inner.or(modal.should_close().then_some(false));
+        if let Some(is_accepted) = answer
+            && let Some(missing) = self.missing_packages.take()
+        {
+            self.focus_editor = true;
+            if !is_accepted {
+                return;
+            }
+            if missing.is_always {
+                let mut config = self.config.clone();
+                config.latex_downloads = "always".into();
+                self.persist(config, ctx);
+            }
+            self.may_download = true;
+            self.run_recipe(ctx, missing.path, missing.mode, None, false);
+            self.may_download = false;
         }
     }
 

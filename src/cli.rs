@@ -47,6 +47,16 @@ const COMMANDS: &[Command] = &[
         run: install_dictionary,
     },
     Command {
+        name: "--install-tex-live",
+        takes: "",
+        help: "Downloads, checks and opens the official installer of TeX Live, on Windows",
+        run: |_| {
+            let (config, ..) = load_settings();
+            network::publish(config.offline, config.offline_blocks_session);
+            integrations::tex::install(integrations::tex::TEX_LIVE)
+        },
+    },
+    Command {
         name: "--bench",
         takes: "FILE.tex",
         help: "Measures the editor with a document, without a window",

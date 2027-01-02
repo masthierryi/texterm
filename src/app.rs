@@ -107,7 +107,17 @@ struct DiskConflict {
     path: PathBuf,
     overwrite: bool,
 }
+/// What a document needs and retex may not download without an answer.
+struct MissingPackages {
+    path: PathBuf,
+    mode: runner::BuildMode,
+    names: Vec<String>,
+    /// How much they weigh, in bytes, when it is known.
+    size: Option<u64>,
+    is_always: bool,
+}
 struct Build {
+    mode: runner::BuildMode,
     steps: ui::status_bar::Steps,
     started: std::time::Instant,
     control: runner::Control,
@@ -150,6 +160,9 @@ pub struct Texterm {
     queued_since: Option<std::time::Instant>,
     typst: Option<runner::typst_live::Live>,
     build: Option<Build>,
+    missing_packages: Option<MissingPackages>,
+    /// The next compilation may download: somebody has just agreed.
+    may_download: bool,
     revision: Option<crate::compiler::build_state::Revision>,
     jumps: jumps::Jumps,
     sync_index: Option<(PathBuf, crate::compiler::synctex::Index)>,
@@ -393,6 +406,8 @@ impl Texterm {
             queued_since: None,
             typst: None,
             build: None,
+            missing_packages: None,
+            may_download: false,
             revision: None,
             jumps: Default::default(),
             sync_index: None,

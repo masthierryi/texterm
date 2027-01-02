@@ -7,6 +7,14 @@
 use super::*;
 use crate::sounds::Sound;
 
+/// A size for who reads it.
+pub(super) fn weight(bytes: u64) -> String {
+    match bytes {
+        0..1_000_000 => format!("{} KB", bytes.div_ceil(1000)),
+        _ => format!("{:.1} MB", bytes as f64 / 1e6),
+    }
+}
+
 impl Texterm {
     /// The format of the document on the screen. A settings file has none; there, the one
     /// of the open document counts.
@@ -216,6 +224,7 @@ impl Texterm {
         }
         let selected = job.selected_recipe().name.clone();
         cache.root = self.project.project_root.clone();
+        cache.downloads = std::mem::take(&mut self.may_download);
         if automatic && self.collaboration.running() {
             cache.restrict_host();
         }
@@ -241,6 +250,7 @@ impl Texterm {
         };
         self.build_status = Some(format!("● 0/{count}"));
         self.build = Some(Build {
+            mode,
             steps: Default::default(),
             started,
             control,
@@ -289,6 +299,40 @@ impl Texterm {
                 runner::Progress::Line(line) => {
                     self.build_log.push_str(&line);
                     self.build_log.push('\n');
+                }
+                runner::Progress::Download(name, bytes) => {
+                    let size = match bytes {
+                        0 => String::new(),
+                        _ => format!(" ({})", weight(bytes)),
+                    };
+                    let text = format!("{} {name}{size}", tr("Downloading"));
+                    self.build_log.push_str(&format!("{text}\n"));
+                    self.build_status = Some(format!("● {text}"));
+                }
+                // A question in the middle of a sentence would take what is being typed.
+                runner::Progress::Missing(names) if self.build.as_ref().unwrap().automatic => {
+                    self.compiler_issues.push(Diagnostic {
+                        path: Some(path),
+                        line: 1,
+                        column: 1,
+                        length: 1,
+                        package: None,
+                        warning: true,
+                        compiler: true,
+                        message: crate::i18n::tr_message(&format!(
+                            "Compile to choose whether to download these packages: {}",
+                            names.join(", ")
+                        )),
+                    });
+                }
+                runner::Progress::Missing(names) => {
+                    self.missing_packages = Some(MissingPackages {
+                        path,
+                        mode: self.build.as_ref().unwrap().mode,
+                        size: runner::retex::download_size(&names),
+                        names,
+                        is_always: false,
+                    });
                 }
                 runner::Progress::Skipped(i, n, program) => {
                     self.build_log.push_str(&format!(

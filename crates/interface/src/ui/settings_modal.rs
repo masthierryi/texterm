@@ -20,6 +20,7 @@ use crate::{
     config::{Config, GitMode, PageView, PinIndicator, WindowBackdrop},
     editor::keymap::Action,
     i18n::Strings,
+    integrations::tex,
     modules::Module,
     theme,
     ui::collaboration::Collaboration,
@@ -371,7 +372,8 @@ fn choice(ui: &mut Ui, label: &str, value: &mut String, items: &[(&str, &str)]) 
             "symbols" => format!("Use symbols for {label}."),
             "ascii" => "Use text characters for icons.".into(),
             "vector" => "Draw scalable vector icons.".into(),
-            "Auto" => "Detect the TeX distribution from the compiler.".into(),
+            "Auto" => "Use the TeX found on PATH and, without one, retex.".into(),
+            "retex" => "Small and fast, but it is new.".into(),
             "Custom" => "Use the configured TeX binary directory.".into(),
             "MiKTeX" | "TeX Live" => format!("Use {name} compiler conventions."),
             "left" | "center" => format!("Align {label} to the {name}."),
@@ -1631,6 +1633,15 @@ fn compilation(
                     }
                     let clear = super::widgets::tool_text(ui, &p, &s.clear_caches).clicked();
                     let id = Id::new("settings_cache_usage");
+                    if super::widgets::tool_text(ui, &p, "Delete downloaded LaTeX packages")
+                        .clicked()
+                    {
+                        let label = match runner::retex::clear() {
+                            Ok(()) => tr("The LaTeX packages were deleted.").to_owned(),
+                            Err(error) => format!("{}: {error}", s.cache_error),
+                        };
+                        ctx.data_mut(|data| data.insert_temp(id, label));
+                    }
                     let cached = ctx.data(|data| data.get_temp::<String>(id));
                     let label = if !clear && let Some(label) = cached {
                         label
@@ -1887,7 +1898,7 @@ pub(super) fn program_status(
     key: impl std::hash::Hash + std::fmt::Debug,
     site: &str,
     find: impl FnOnce() -> Option<String>,
-) {
+) -> bool {
     let id = Id::new(("program_status", key, crate::privacy::hides_user()));
     let now = ui.input(|i| i.time);
     let known = ui.data(|d| d.get_temp::<(f64, Option<String>)>(id));
@@ -1897,6 +1908,7 @@ pub(super) fn program_status(
         status
     });
     let p = theme::palette(c);
+    let is_found = status.1.is_some();
     ui.horizontal_wrapped(|ui| match status.1 {
         Some(found) => {
             let text = egui::RichText::new(found)
@@ -1911,6 +1923,7 @@ pub(super) fn program_status(
             }
         }
     });
+    is_found
 }
 /// A field for a path or an option, with what it stands for when empty.
 fn text_row(ui: &mut Ui, label: &str, value: &mut String, empty: &str) {
@@ -1947,7 +1960,7 @@ pub(super) fn pandoc_program(ui: &mut Ui, c: &Config) {
         "engine",
         &c.markdown_engine,
         &c.typst_program,
-        &c.tex_distribution,
+        c.distribution(),
     );
     program_status(ui, c, key, "", || {
         let (engine, path) = markup::pdf_engine(c)?;
@@ -2481,10 +2494,20 @@ pub(super) fn theme_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
 }
 /// The folder of the first TeX engine found, according to the distribution.
 pub(super) fn tex_folder(c: &Config) -> Option<std::path::PathBuf> {
-    let folders = if c.tex_distribution == "Custom" {
-        vec![c.tex_custom_bin_dir.trim().into()]
-    } else {
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect()
+    use crate::compiler::{detect, runner};
+    if detect::uses_retex(c) {
+        return runner::retex::program()?.parent().map(Into::into);
+    }
+    let folders = match c.distribution() {
+        "Custom" => vec![c.tex_custom_bin_dir.trim().into()],
+        "Auto" => std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect(),
+        name => {
+            let installed = runner::distribution::installed().into_iter();
+            installed
+                .filter(|(own, _)| *own == name || name == runner::retex::NAME)
+                .map(|(_, folder)| folder)
+                .collect()
+        }
     };
     let is_program = |path: &std::path::Path| {
         #[cfg(unix)]
@@ -2505,23 +2528,123 @@ pub(super) fn tex_folder(c: &Config) -> Option<std::path::PathBuf> {
     })
 }
 
+/// What to know before choosing: the name, the difference, the weight and the page.
+const ENGINES: [(&str, &str, &str, &str); 3] = [
+    ("retex", "Small and fast, but it is new.", "", ""),
+    (
+        tex::TEX_LIVE,
+        "Complete, but the download and the installation take long.",
+        "About 5.8 GB to download and 11 GB on the disk.",
+        "https://tug.org/texlive",
+    ),
+    (
+        tex::MIKTEX,
+        "Also downloads packages on demand, but compiles more slowly.",
+        "About 150 MB to download, and then each package on first use.",
+        "https://miktex.org/download",
+    ),
+];
+
+/// Says whether a folder is open, which can then have an engine of its own.
+pub fn set_has_project(ctx: &Context, has_project: bool) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("settings_has_project"), has_project));
+}
+
 /// Which programs of TeX compile, and where they are.
 pub(super) fn toolchain_picker(ui: &mut Ui, c: &mut Config, s: &Strings) {
-    choice(
-        ui,
-        &s.tex_distribution,
-        &mut c.tex_distribution,
-        &[
-            ("Auto", &s.tex_auto),
-            ("MiKTeX", &s.tex_miktex),
-            ("TeX Live", &s.tex_live),
-            ("Custom", &s.tex_custom),
-        ],
-    );
-    if c.tex_distribution == "Custom" {
+    let items = [
+        ("retex", "retex"),
+        (tex::TEX_LIVE, &s.tex_live),
+        (tex::MIKTEX, &s.tex_miktex),
+        ("Auto", &s.tex_auto),
+        ("Custom", &s.tex_custom),
+    ];
+    choice(ui, &s.tex_distribution, &mut c.tex_distribution, &items);
+    let has_project = ui.data(|d| d.get_temp::<bool>(Id::new("settings_has_project")));
+    if has_project == Some(true) && c.remember_project_state {
+        let mut own = c.project_tex_distribution.clone().unwrap_or_default();
+        let inherited = [("", tr("The same as in the settings"))];
+        let items: Vec<_> = inherited.into_iter().chain(items).collect();
+        choice(ui, "TeX distribution of this project", &mut own, &items);
+        c.project_tex_distribution = Some(own).filter(|own| !own.is_empty());
+    }
+    if c.distribution() == "Custom" {
         row(ui, &s.tex_bin, |ui| {
             let path = &mut c.tex_custom_bin_dir;
             super::widgets::path_field(ui, "tex_custom_bin_dir", path, |field| field);
         });
     }
+    for engine in ENGINES {
+        if visible(ui, engine.0) {
+            tex_engine(ui, c, engine);
+        }
+    }
+    choice(
+        ui,
+        "LaTeX packages that retex lacks",
+        &mut c.latex_downloads,
+        &[
+            ("ask", tr("Ask before downloading")),
+            ("always", tr("Download without asking")),
+            ("never", tr("Never download")),
+        ],
+    );
+}
+
+fn tex_engine(ui: &mut Ui, c: &Config, (name, about, weight, site): (&str, &str, &str, &str)) {
+    use crate::{
+        compiler::runner::{distribution, retex},
+        integrations::dictionaries::Download,
+    };
+    ui.add_space(4.);
+    ui.strong(name);
+    ui.add(egui::Label::new(egui::RichText::new(tr(about)).weak()).wrap());
+    let is_found = program_status(ui, c, ("tex", name), site, || {
+        let folder = match name {
+            retex::NAME => retex::program(),
+            _ => distribution::installed()
+                .into_iter()
+                .find_map(|(own, folder)| (own == name).then_some(folder)),
+        };
+        folder.map(crate::privacy::shown)
+    });
+    if name == retex::NAME {
+        if is_found && !retex::has_packages() {
+            ui.weak(tr(
+                "The basic packages are not installed: the first document downloads what it needs.",
+            ));
+        }
+        return;
+    }
+    if is_found {
+        return;
+    }
+    ui.weak(tr(weight));
+    if !tex::IS_AVAILABLE {
+        return;
+    }
+    let name = match name {
+        tex::TEX_LIVE => tex::TEX_LIVE,
+        _ => tex::MIKTEX,
+    };
+    ui.push_id(name, |ui| {
+        ui.horizontal_wrapped(|ui| match tex::state(name) {
+            Some(Download::Running) => {
+                ui.spinner();
+                ui.weak(tr("The installer is being prepared."));
+            }
+            Some(Download::Done) => {
+                ui.weak(tr("The installation continues in its own window."));
+            }
+            failed => {
+                if super::widgets::tool_text(ui, c, "Install").clicked() {
+                    tex::start(ui.ctx(), name);
+                }
+                if let Some(Download::Failed(reason)) = failed {
+                    let reason = crate::privacy::message(&reason);
+                    ui.colored_label(ui.visuals().error_fg_color, reason);
+                }
+            }
+        });
+    });
 }

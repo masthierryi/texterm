@@ -16,6 +16,15 @@ pub fn find(name: &str, chosen: &str) -> Option<PathBuf> {
     first(&[name], chosen)
 }
 
+/// A program that comes with texterm, in the same folder.
+pub fn beside(name: &str) -> Option<PathBuf> {
+    // On Linux the program of ~/.local/bin is a link to the real folder.
+    let own = env::current_exe().ok()?;
+    let own = own.canonicalize().unwrap_or(own);
+    let file = own.with_file_name(format!("{name}{}", env::consts::EXE_SUFFIX));
+    runs(&file).then_some(file)
+}
+
 /// The program that opens a drawing. A name alone, such as `inkscape`, is looked for too.
 pub fn drawing(chosen: &str) -> Option<PathBuf> {
     let name = unquoted(chosen);

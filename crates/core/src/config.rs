@@ -186,8 +186,9 @@ inline_preview = false
 indent_width = 4
 
 # LaTeX. Steps run in the document directory. %DOC% includes the extension, %DOC_NO_EXT% omits it.
-tex_distribution = "Auto" # Auto, MiKTeX, TeX Live, or Custom
+tex_distribution = "retex" # retex, which comes with texterm; MiKTeX, TeX Live or Custom; or Auto, the TeX of the PATH
 tex_custom_bin_dir = ""
+latex_downloads = "ask" # packages that retex lacks: ask, always or never
 hide_user = true # the folder of the person appears as ~, in the interface and in the log
 active_recipe = "auto" # auto reads the document; or the name of a recipe, or last_used
 last_used_recipe = "LuaLaTeX"
@@ -364,6 +365,10 @@ pub struct Config {
     pub git_mode: GitMode,
     pub git_sync_on_session_end: bool,
     pub tex_distribution: String,
+    /// The one of the open project, when it has its own. It is kept with the project.
+    #[serde(skip)]
+    pub project_tex_distribution: Option<String>,
+    pub latex_downloads: String,
     pub tex_custom_bin_dir: String,
     pub typst_program: String,
     pub typst_root: String,
@@ -741,6 +746,7 @@ impl Config {
             ),
             (&mut config.window_controls_side, &["right", "left"]),
             (&mut config.editor_mode, &["standard", "vim"]),
+            (&mut config.latex_downloads, &["ask", "always", "never"]),
             (&mut config.scrollbar_mode, &["hidden", "always", "hover"]),
             (&mut config.pdf_status_mode, &["theme", "canvas", "page"]),
             (&mut config.pdf_bar, &["bottom", "top"]),
@@ -791,6 +797,12 @@ impl Config {
 
     pub fn needs_alpha(&self) -> bool {
         self.window_backdrop != WindowBackdrop::Solid || self.window_opacity < 0.999
+    }
+
+    /// The TeX of the open project or, without one, of the settings.
+    pub fn distribution(&self) -> &str {
+        let own = self.project_tex_distribution.as_deref();
+        own.unwrap_or(&self.tex_distribution)
     }
 
     pub fn selected_recipe(&self) -> &CompileRecipe {

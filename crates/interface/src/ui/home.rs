@@ -1000,6 +1000,9 @@ fn start(ui: &mut Ui, c: &mut Config, s: &Strings, keys: &Bindings, home: &Home)
                 for (name, url) in programs(c) {
                     program(ui, c, name, found(ui, name, c), url);
                 }
+                if c.has(Module::Latex) {
+                    settings_modal::toolchain_picker(ui, c, s);
+                }
             });
             part(ui, "Modules", &mut |ui| {
                 for module in [

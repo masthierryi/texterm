@@ -427,7 +427,7 @@ fn label_position(output: &egui::FullOutput, label: &str) -> Pos2 {
         .unwrap_or_else(|| panic!("Missing {label}"))
 }
 
-fn click_label(
+pub(super) fn click_label(
     ctx: &Context,
     app: &mut Texterm,
     size: egui::Vec2,

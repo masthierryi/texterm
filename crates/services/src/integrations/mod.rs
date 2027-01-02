@@ -13,6 +13,7 @@ pub mod git;
 pub mod mendeley;
 mod nearby;
 pub mod references;
+pub mod tex;
 pub mod zotero;
 
 use std::sync::mpsc::{self, Receiver};

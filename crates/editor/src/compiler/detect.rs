@@ -4,6 +4,7 @@
 //! XeLaTeX, `biblatex` asks for Biber), and so nobody needs to know what a recipe is.
 //! Neither Perl nor latexmk takes part. In: the preamble and what is installed. Out: the
 //! steps of the compilation.
+use super::runner::{distribution, retex};
 use crate::latex::{included_files, strip_comments};
 use crate::{
     config::Config,
@@ -43,6 +44,8 @@ pub struct Needs {
     pub engine: &'static str,
     pub bibliography: Option<&'static str>,
     pub has_index: bool,
+    /// The package that no engine like LuaLaTeX reads.
+    pub xelatex_only: Option<&'static str>,
 }
 
 /// The document and each local file it loads: chapters, classes, packages.
@@ -162,13 +165,36 @@ pub fn read(main: &Path) -> Needs {
         engine,
         bibliography,
         // imakeidx runs makeindex by itself.
+        xelatex_only: XE_ONLY.iter().find(|name| names.contains(**name)).copied(),
         has_index: has("\\makeindex") && !names.contains("imakeidx"),
+    }
+}
+
+/// Whether the automatic recipe runs retex. A TeX that was already in use stays: "Auto" is
+/// what the settings had before retex came along, and only changes where there is no TeX.
+pub fn uses_retex(config: &Config) -> bool {
+    match config.distribution() {
+        retex::NAME => retex::program().is_some() || distribution::installed().is_empty(),
+        "Auto" => distribution::installed().is_empty() && retex::program().is_some(),
+        _ => false,
     }
 }
 
 /// Replaces the automatic recipe by the steps this document needs.
 pub fn settle(config: &mut Config, main: &Path) {
     if config.active_recipe != AUTO_RECIPE {
+        return;
+    }
+    if uses_retex(config) {
+        config.active_recipe = format!("auto: {}", retex::NAME);
+        config.recipes.push(CompileRecipe {
+            name: config.active_recipe.clone(),
+            option: None,
+            steps: vec![CompileStep {
+                program: retex::NAME.into(),
+                args: vec!["%DOC%".into()],
+            }],
+        });
         return;
     }
     let needs = read(main);
@@ -245,7 +271,10 @@ fn the_document_says_what_it_needs() {
     assert_eq!(needs("\\documentclass{minha}").0, "lualatex");
     assert_eq!(needs("\\usepackage{amsmath, xeCJK}").0, "xelatex");
 
+    assert_eq!(read(&main).xelatex_only, Some("xeCJK"));
+
     let mut config = Config {
+        tex_distribution: "TeX Live".into(),
         active_recipe: AUTO_RECIPE.into(),
         ..Default::default()
     };

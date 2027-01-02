@@ -19,7 +19,7 @@ use crate::{
     recipes::{CompileStep, RecipeOption},
 };
 mod bibliography;
-mod distribution;
+pub mod distribution;
 use distribution::{Packages, Tools};
 pub use preamble::clear_rejected;
 use std::{
@@ -34,6 +34,10 @@ pub enum Progress {
     Step(usize, usize, String),
     Skipped(usize, usize, String),
     Line(String),
+    /// A package on its way, and its bytes.
+    Download(String, u64),
+    /// Packages the document needs and retex may not download yet.
+    Missing(Vec<String>),
     Diagnostics(Vec<Diagnostic>),
     Done(io::Result<bool>),
 }
@@ -61,6 +65,8 @@ pub struct Cache {
     pub root: Option<PathBuf>,
     source: PathBuf,
     mode: BuildMode,
+    /// Somebody agreed to download what this compilation needs.
+    pub downloads: bool,
     /// An open Typst that compiles what was saved at this moment.
     pub live: Option<(typst_live::Live, std::time::Instant)>,
 }
@@ -244,6 +250,7 @@ impl Cache {
             root: None,
             source,
             mode,
+            downloads: false,
             live: None,
         })
     }
@@ -960,7 +967,9 @@ fn build_steps<'a>(
     strings: &crate::i18n::Strings,
 ) -> io::Result<&'a [CompileStep]> {
     let steps = &config.selected_recipe().steps;
-    let supports_draft = |step: &CompileStep| engine(step) || program(step) == "tectonic";
+    let supports_draft = |step: &CompileStep| {
+        engine(step) || matches!(program(step).as_str(), "tectonic" | retex::NAME)
+    };
     if cache.mode == BuildMode::Full
         || config.draft_resolve_references && steps.iter().any(supports_draft)
     {
@@ -1094,7 +1103,7 @@ fn build(
                 !(engine(step)
                     || matches!(
                         program(step).as_str(),
-                        "latexmk" | "biber" | "bibtex" | "tectonic"
+                        "latexmk" | "biber" | "bibtex" | "tectonic" | retex::NAME
                     ))
                     || step.args.iter().any(|arg| {
                         let key = arg.trim_start_matches('-').split('=').next().unwrap();
@@ -1145,6 +1154,9 @@ fn run_steps(
     let format = Format::of(&cache.source);
     if format != Format::Latex {
         return markup::build(format, cache, config, emit, control);
+    }
+    if steps.iter().any(|step| program(step) == retex::NAME) {
+        return retex::build(cache, config, emit, control);
     }
     let optimized = config.selected_recipe().option == Some(RecipeOption::Optimized);
     let mut format_used = None;
@@ -1380,6 +1392,7 @@ fn run_steps(
 mod engine_matrix;
 pub mod markup;
 mod preamble;
+pub mod retex;
 pub mod typst_live;
 
 #[cfg(any(test, feature = "testing"))]
@@ -1636,6 +1649,7 @@ fn failed_recipe_halts_and_reports_progress() {
             source: tmp.path().join("test.tex"),
             root: None,
             mode: BuildMode::Full,
+            downloads: false,
             live: None,
         },
     );
@@ -1647,7 +1661,7 @@ fn failed_recipe_halts_and_reports_progress() {
             .unwrap()
         {
             Progress::Step(i, _, _) => steps.push(i),
-            Progress::Diagnostics(_) => {}
+            Progress::Diagnostics(_) | Progress::Download(..) | Progress::Missing(_) => {}
             Progress::Skipped(..) => panic!("Unexpected skipped command"),
             Progress::Line(line) => logged |= line.contains("rustc"),
             Progress::Done(outcome) => {
@@ -1720,6 +1734,7 @@ fn draft_command_and_cache_flags_keep_paths_intact() {
         source: "book/a b.tex".into(),
         root: Some("book".into()),
         mode: BuildMode::Draft,
+        downloads: false,
         live: None,
     };
     let mut step = crate::recipes::recipe_presets()[0].steps[0].clone();
@@ -1772,6 +1787,7 @@ fn format_arguments_preload_latex_and_use_the_cached_stem() {
         source: "book/main.tex".into(),
         root: None,
         mode: BuildMode::Full,
+        downloads: false,
         live: None,
     };
     let input = cache.directory.join("preamble_abc.tex");
@@ -1806,6 +1822,7 @@ fn nested_tikz_inputs_enable_shell_escape_before_the_document() {
         source: dir.path().join("main.tex"),
         root: None,
         mode: BuildMode::Full,
+        downloads: false,
         live: None,
     };
     let parts = dir.path().join("parts");

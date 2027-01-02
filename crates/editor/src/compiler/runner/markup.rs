@@ -37,7 +37,7 @@ pub fn backend(engine: &str) -> Backend {
 fn find_engine(name: &str, config: &Config) -> Option<PathBuf> {
     let chosen = match name {
         "typst" => config.typst_program.as_str(),
-        _ if backend(name) == Backend::Tex && config.tex_distribution == "Custom" => {
+        _ if backend(name) == Backend::Tex && config.distribution() == "Custom" => {
             &config.tex_custom_bin_dir
         }
         _ => "",

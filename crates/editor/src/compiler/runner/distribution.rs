@@ -16,7 +16,10 @@ use std::{
 #[derive(Clone, Default)]
 pub(super) struct Tools {
     pub(super) hosted: bool,
+    /// The folder the person wrote: a program that is not there is an error.
     bin: Option<PathBuf>,
+    /// The folder found for the chosen distribution, which only comes first.
+    found: Option<PathBuf>,
     miktex: HashSet<String>,
 }
 
@@ -27,7 +30,8 @@ impl Tools {
         control: &super::Control,
     ) -> io::Result<Self> {
         let mut tools = Self::default();
-        if config.tex_distribution == "Custom" {
+        let chosen = config.distribution();
+        if chosen == "Custom" {
             let path = Path::new(config.tex_custom_bin_dir.trim());
             if !path.is_dir() {
                 return Err(io::Error::other(
@@ -35,6 +39,12 @@ impl Tools {
                 ));
             }
             tools.bin = Some(std::path::absolute(path)?);
+        } else if chosen != "Auto" {
+            let installed = installed().into_iter();
+            tools.found = installed
+                .filter(|(name, _)| *name == chosen)
+                .map(|(_, folder)| folder)
+                .next();
         }
         let mut checked = HashSet::new();
         for step in steps {
@@ -44,7 +54,7 @@ impl Tools {
             {
                 continue;
             }
-            let miktex = match config.tex_distribution.as_str() {
+            let miktex = match chosen {
                 "MiKTeX" => true,
                 "TeX Live" => false,
                 _ => {
@@ -74,7 +84,7 @@ impl Tools {
             Some(dir) if path.components().count() == 1 => Command::new(dir.join(path)),
             _ => Command::new(path),
         };
-        if let Some(dir) = &self.bin {
+        if let Some(dir) = self.bin.as_ref().or(self.found.as_ref()) {
             let path = env::var_os("PATH").unwrap_or_default();
             if let Ok(paths) =
                 env::join_paths(std::iter::once(dir.clone()).chain(env::split_paths(&path)))
@@ -99,6 +109,84 @@ impl Tools {
         cmd.stdin(Stdio::null()).env("LC_ALL", "C");
         cmd
     }
+}
+
+/// The distributions of this computer, the one of the PATH first, with the folder of their
+/// programs. One that was just installed is found too, before the PATH is read again.
+pub fn installed() -> Vec<(&'static str, PathBuf)> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    among(env::split_paths(&path).chain(usual_folders()))
+}
+
+fn among(folders: impl Iterator<Item = PathBuf>) -> Vec<(&'static str, PathBuf)> {
+    let mut found = Vec::<(&'static str, PathBuf)>::new();
+    for folder in folders {
+        let has = |name: &str| {
+            let file = folder.join(format!("{name}{}", env::consts::EXE_SUFFIX));
+            file.is_file()
+        };
+        if folder.as_os_str().is_empty() || !(has("pdflatex") || has("lualatex")) {
+            continue;
+        }
+        let name = if has("miktex") { "MiKTeX" } else { "TeX Live" };
+        if found.iter().all(|(known, _)| *known != name) {
+            found.push((name, folder));
+        }
+    }
+    found
+}
+
+fn usual_folders() -> Vec<PathBuf> {
+    let mut folders = Vec::new();
+    let inside = |folder: &Path| -> Vec<PathBuf> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+        let mut entries: Vec<_> = entries.map(|entry| entry.path()).collect();
+        // The newest year first.
+        entries.sort_unstable_by(|a, b| b.cmp(a));
+        entries
+    };
+    let texlive = if cfg!(windows) {
+        "C:\\texlive"
+    } else {
+        "/usr/local/texlive"
+    };
+    for year in inside(Path::new(texlive)) {
+        folders.extend(inside(&year.join("bin")));
+    }
+    if cfg!(windows) {
+        for (variable, place) in [("LOCALAPPDATA", "Programs"), ("ProgramFiles", "")] {
+            if let Some(base) = env::var_os(variable) {
+                folders.push(
+                    Path::new(&base)
+                        .join(place)
+                        .join("MiKTeX\\miktex\\bin\\x64"),
+                );
+            }
+        }
+    } else {
+        folders.push("/Library/TeX/texbin".into());
+    }
+    folders
+}
+
+#[test]
+fn each_distribution_is_found_once_by_its_own_program() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = |name: &str, programs: &[&str]| {
+        let folder = root.path().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        for program in programs {
+            let file = format!("{program}{}", env::consts::EXE_SUFFIX);
+            std::fs::write(folder.join(file), "").unwrap();
+        }
+        folder
+    };
+    let empty = folder("vazia", &[]);
+    let miktex = folder("ação 🙂", &["pdflatex", "miktex"]);
+    let live = folder("live", &["lualatex"]);
+    let older = folder("older", &["pdflatex"]);
+    let found = among([PathBuf::new(), empty, miktex.clone(), live.clone(), older].into_iter());
+    assert_eq!(found, [("MiKTeX", miktex), ("TeX Live", live)]);
 }
 
 #[derive(Default)]

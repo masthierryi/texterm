@@ -36,6 +36,7 @@ struct Workspace {
     image_default_width: String,
     image_include_caption: bool,
     image_include_label: bool,
+    tex_distribution: Option<String>,
     main_tex: Option<PathBuf>,
     manual_main_tex: Option<PathBuf>,
 }
@@ -64,6 +65,7 @@ impl Workspace {
             image_default_width: c.image_default_width.clone(),
             image_include_caption: c.image_include_caption,
             image_include_label: c.image_include_label,
+            tex_distribution: c.project_tex_distribution.clone(),
             main_tex,
             manual_main_tex: None,
         }
@@ -87,6 +89,7 @@ impl Workspace {
         c.image_default_width = self.image_default_width.clone();
         c.image_include_caption = self.image_include_caption;
         c.image_include_label = self.image_include_label;
+        c.project_tex_distribution = self.tex_distribution.clone();
         c.project_tree_width = c.project_tree_width.clamp(160., 560.);
     }
 }
@@ -302,6 +305,8 @@ impl Project {
         self.restore_from(c, &config_dir().join("projects_state.toml"))
     }
     fn restore_from(&mut self, c: &mut Config, path: &Path) -> io::Result<()> {
+        // It belongs to the folder that was open.
+        c.project_tex_distribution = None;
         self.baseline = Some(Workspace::capture(c, None));
         if c.remember_project_state
             && let Some(state) = states(path)?.remove(&self.key)

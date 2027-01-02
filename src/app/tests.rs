@@ -591,6 +591,7 @@ fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
     let (tx, result) = std::sync::mpsc::channel();
     let control = runner::Control::default();
     app.build = Some(Build {
+        mode: runner::BuildMode::Full,
         automatic: true,
         started: std::time::Instant::now(),
         steps: Default::default(),
@@ -627,6 +628,7 @@ fn saved_builds_coalesce_wait_for_stop_and_block_guests() {
     assert!(app.build_log.contains("texterm-missing-test-program"));
     let (_tx, result) = std::sync::mpsc::channel();
     app.build = Some(Build {
+        mode: runner::BuildMode::Full,
         automatic: true,
         started: std::time::Instant::now(),
         steps: Default::default(),
@@ -685,6 +687,7 @@ fn auto_build_failure_leaves_focus_and_dialogs_alone() {
         app.compiler_issues.clear();
         let (tx, result) = std::sync::mpsc::channel();
         app.build = Some(Build {
+            mode: runner::BuildMode::Full,
             automatic,
             started: std::time::Instant::now(),
             steps: Default::default(),
@@ -2845,7 +2848,10 @@ Second page.
         loop {
             match rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap() {
                 runner::Progress::Step(..) => steps += 1,
-                runner::Progress::Diagnostics(_) | runner::Progress::Skipped(..) => {}
+                runner::Progress::Diagnostics(_)
+                | runner::Progress::Skipped(..)
+                | runner::Progress::Download(..)
+                | runner::Progress::Missing(_) => {}
                 runner::Progress::Line(line) => {
                     log.push_str(&line);
                     log.push('\n');
@@ -2934,7 +2940,10 @@ fn references_recipe_resolves_local_bibliography_in_isolated_build() {
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(90)).unwrap() {
             runner::Progress::Step(n, ..) => steps.push(n),
-            runner::Progress::Diagnostics(_) | runner::Progress::Skipped(..) => {}
+            runner::Progress::Diagnostics(_)
+            | runner::Progress::Skipped(..)
+            | runner::Progress::Download(..)
+            | runner::Progress::Missing(_) => {}
             runner::Progress::Line(line) => {
                 log.push_str(&line);
                 log.push('\n');
@@ -5675,4 +5684,63 @@ fn closing_an_inactive_tab_preserves_the_active_document() {
     app.request(Pending::CloseTab(0), &ctx);
     assert_eq!(app.active().path.as_deref(), Some(Path::new("third.tex")));
     assert_eq!(app.buffers.len(), 2);
+}
+
+/// A document that lacks packages asks, and only the answer lets the network in. What
+/// compiles by itself while one writes never asks.
+#[test]
+fn missing_packages_are_downloaded_only_after_a_yes() {
+    let ctx = Context::default();
+    let size = vec2(1200., 800.);
+    let mut app = Texterm::new(
+        &eframe::CreationContext::_new_kittest(ctx.clone()),
+        Config::default(),
+        Strings::default(),
+        None,
+        false,
+    );
+    (app.notices, app.home) = (None, None);
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("ação.tex");
+    fs::write(&main, "\\documentclass{article}").unwrap();
+    app.buffers[0].path = Some(main.clone());
+    app.project.main_tex = Some(main.clone());
+    let lack = |app: &mut Texterm, automatic: bool| {
+        let (tx, result) = std::sync::mpsc::channel();
+        app.build = Some(Build {
+            mode: runner::BuildMode::Full,
+            automatic,
+            started: std::time::Instant::now(),
+            steps: Default::default(),
+            path: main.clone(),
+            result,
+            control: Default::default(),
+        });
+        for event in [
+            runner::Progress::Download("siunitx".into(), 71_204),
+            runner::Progress::Missing(vec!["pgfplots".into()]),
+            runner::Progress::Done(Ok(false)),
+        ] {
+            tx.send(event).unwrap();
+        }
+        app.check_build(&ctx);
+    };
+    lack(&mut app, true);
+    assert!(app.missing_packages.is_none());
+    let said = |d: &Diagnostic| d.warning && d.message.contains("pgfplots");
+    assert!(app.compiler_issues.iter().any(said));
+    lack(&mut app, false);
+    assert!(app.build_log.contains("Downloading siunitx (72 KB)"));
+    for (button, starts) in [("Not now", false), ("Download and compile", true)] {
+        lack(&mut app, false);
+        // The window takes its size in the first frames.
+        for _ in 0..3 {
+            frame_output(&ctx, &mut app, size, vec![]);
+        }
+        writing::click_label(&ctx, &mut app, size, button);
+        assert!(app.missing_packages.is_none(), "{button}");
+        assert_eq!(app.build.is_some(), starts, "{button}");
+        assert!(!app.may_download);
+    }
+    assert_eq!(app.config.latex_downloads, "ask");
 }

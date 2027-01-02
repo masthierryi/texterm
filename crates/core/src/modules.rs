@@ -84,7 +84,8 @@ const fn info(
 /// In the order of the `enum`: `LIST[m as usize].module == m`.
 #[rustfmt::skip]
 pub const LIST: [Info; 26] = [
-    info(Latex, "latex", "Formats", "LaTeX", "Compilation, SyncTeX and diagnostics for .tex files"),
+    Info { network: "Packages that a document lacks, downloaded by retex after a question or by MiKTeX; the installers of TeX Live and MiKTeX",
+        ..info(Latex, "latex", "Formats", "LaTeX", "Compilation, SyncTeX and diagnostics for .tex files") },
     Info { network: "Packages imported from @preview, downloaded by the typst program",
         ..info(Typst, "typst", "Formats", "Typst", "Compilation and editing of .typ files") },
     info(Markdown, "markdown", "Formats", "Markdown", "Editing of .md files, with the two parts below"),
