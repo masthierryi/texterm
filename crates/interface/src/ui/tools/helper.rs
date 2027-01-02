@@ -290,42 +290,18 @@ impl Helper {
                     if usable && widgets::tool_text(ui, config, "Copy").clicked() {
                         ui.ctx().copy_text(shown_code(way, format));
                     }
-                    if usable && format == Format::Latex {
-                        for package in &way.packages {
-                            documentation_button(
-                                ui,
-                                config,
-                                &format!("CTAN: {package}"),
-                                ctan_url(package),
-                                &mut self.link_blocked,
-                            );
+                    let (label, packages, urls) = documentation(way, format);
+                    if usable && !urls.is_empty() {
+                        let mut button = widgets::tool_text(ui, config, tr(label));
+                        if !packages.is_empty() {
+                            button = button.on_hover_text(packages.join(", "));
                         }
-                    }
-                    if usable && format == Format::Typst {
-                        if way.imports.is_empty() {
-                            documentation_button(
-                                ui,
-                                config,
-                                tr("Typst docs"),
-                                typst_docs_url(None),
-                                &mut self.link_blocked,
-                            );
-                        } else {
-                            for package in &way.imports {
-                                let name = package
-                                    .split(':')
-                                    .next()
-                                    .unwrap_or(package)
-                                    .rsplit('/')
-                                    .next()
-                                    .unwrap_or(package);
-                                documentation_button(
-                                    ui,
-                                    config,
-                                    &format!("{} ({name})", tr("Typst docs")),
-                                    typst_docs_url(Some(package)),
-                                    &mut self.link_blocked,
-                                );
+                        if button.clicked() {
+                            self.link_blocked = urls.iter().any(|url| network::allow(url).is_err());
+                            if !self.link_blocked {
+                                for url in urls {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                                }
                             }
                         }
                     }
@@ -392,18 +368,19 @@ fn typst_docs_url(package: Option<&str>) -> String {
     }
 }
 
-fn documentation_button(
-    ui: &mut egui::Ui,
-    config: &Config,
-    label: &str,
-    url: String,
-    blocked: &mut bool,
-) {
-    if widgets::tool_text(ui, config, label).clicked() {
-        *blocked = network::allow(&url).is_err();
-        if !*blocked {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+/// One button for all the packages of a way: its text, their names and a page for each.
+fn documentation(way: &Way, format: Format) -> (&'static str, &[&'static str], Vec<String>) {
+    match format {
+        Format::Latex => {
+            let urls = way.packages.iter().map(|package| ctan_url(package));
+            ("CTAN docs", &way.packages, urls.collect())
         }
+        Format::Typst if way.imports.is_empty() => ("Typst docs", &[], vec![typst_docs_url(None)]),
+        Format::Typst => {
+            let urls = way.imports.iter().map(|path| typst_docs_url(Some(path)));
+            ("Typst docs", &way.imports, urls.collect())
+        }
+        Format::Markdown | Format::Plain => ("", &[], vec![]),
     }
 }
 

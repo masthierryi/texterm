@@ -80,7 +80,7 @@ formato não tem aparece apagado.
 | **Equação...** | **Inserir**, `Alt+E` | Uma equação, com prévia enquanto se escreve. | Não |
 | **Tabela...** | **Inserir**, `Alt+T` | Tabelas e matrizes como em uma planilha. Edita a que está sob o cursor. | Não |
 | **Referência...** | **Inserir**, `Alt+R` | Cita do projeto, do Zotero e do Mendeley, ou acha um artigo e o acrescenta. | Só a busca fora do projeto: `api.crossref.org`, `export.arxiv.org`, `doi.org`, `api.zotero.org`, `api.mendeley.com` |
-| **Ajuda para escrever...** | **Ajuda**, ao lado da referência rápida; `Alt+H` | Acha como escrever algo pelo que você quer: *uma equação em cima da outra*, *duas imagens lado a lado*. É uma aba da referência rápida. Cada jeito mostra o resultado e o código no formato do documento aberto, com **Inserir** e **Copiar**; o seletor ao lado da busca mostra outro formato. | Só **CTAN** e **Documentação do Typst**, que abrem `ctan.org` ou `typst.app` no navegador |
+| **Ajuda para escrever...** | **Ajuda**, ao lado da referência rápida; `Alt+H` | Acha como escrever algo pelo que você quer: *uma equação em cima da outra*, *duas imagens lado a lado*. É uma aba da referência rápida. Cada jeito mostra o resultado e o código no formato do documento aberto, com **Inserir** e **Copiar**; o seletor ao lado da busca mostra outro formato. | Só **Documentação do CTAN** e **Documentação do Typst**, que abrem `ctan.org` ou `typst.app` no navegador |
 | **Colar imagem da área de transferência** | **Inserir**, `Ctrl+Alt+V` | Salva a imagem e escreve a figura. | Não |
 | **Editar desenho em outro programa** | **Inserir** | O desenho em TikZ ou CeTZ sob o cursor, em outro programa, como o TikZiT, que [você instala à parte](configuration.md#desenhos). | Não |
 
@@ -148,7 +148,7 @@ como expressão é procurado como foi digitado, e assim `/\section` e `/\begin{`
 - **Usar:** `Alt+H`, diga o que quer, **Inserir**. Para ler ou copiar em outro formato, escolha ao lado da busca.
 - **Opções:** nenhuma.
 - **Por trás:** uma tabela de intenções nos dois idiomas, `writing.txt`, com o código em LaTeX, Typst e, onde existe,
-  Markdown, e os pacotes de que ele precisa. Aparece um formato por vez. Sem IA; só **CTAN** e **Documentação do
+  Markdown, e os pacotes de que ele precisa. Aparece um formato por vez. Sem IA; só **Documentação do CTAN** e **Documentação do
   Typst** abrem o navegador.
 
 ### Símbolos, equações, tabelas

@@ -429,16 +429,29 @@ fn helper_copies_selected_format_and_opens_package_documentation() {
     for _ in 0..3 {
         frame_output(&ctx, &mut app, size, vec![]);
     }
-    frame_output(&ctx, &mut app, size, vec![Event::Text("align".into())]);
-    let output = click_label(&ctx, &mut app, size, "CTAN: amsmath");
-    assert!(output.platform_output.commands.iter().any(|command| matches!(
-        command, egui::OutputCommand::OpenUrl(url) if url.url == "https://ctan.org/pkg/amsmath"
-    )));
+    // Two packages open two pages with one button.
+    let subfigure = Event::Text("subfigure".into());
+    frame_output(&ctx, &mut app, size, vec![subfigure]);
+    let output = click_label(&ctx, &mut app, size, "CTAN docs");
+    let commands = output.platform_output.commands.iter();
+    let opened: Vec<_> = commands
+        .filter_map(|command| match command {
+            egui::OutputCommand::OpenUrl(open) => Some(open.url.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        opened,
+        [
+            "https://ctan.org/pkg/graphicx",
+            "https://ctan.org/pkg/subcaption"
+        ]
+    );
     click_label(&ctx, &mut app, size, "LaTeX");
     click_label(&ctx, &mut app, size, "Typst");
     let output = click_label(&ctx, &mut app, size, "Copy");
     assert!(output.platform_output.commands.iter().any(|command| matches!(
-        command, egui::OutputCommand::CopyText(text) if text.contains("&=") && !text.contains('□')
+        command, egui::OutputCommand::CopyText(text) if text.contains("grid(") && !text.contains('□')
     )));
     assert_eq!(app.info, Some(Action::WritingHelper));
 }
@@ -452,12 +465,12 @@ fn helper_opens_typst_documentation() {
         ("fraction", "Typst docs", "https://typst.app/docs/"),
         (
             "cetz",
-            "Typst docs (cetz)",
+            "Typst docs",
             "https://typst.app/universe/package/cetz/",
         ),
         (
             "fletcher",
-            "Typst docs (fletcher)",
+            "Typst docs",
             "https://typst.app/universe/package/fletcher/",
         ),
     ] {
